@@ -27,7 +27,7 @@ export const schemas = {
   lock_template: z.object({ template_id: text, password: z.string().min(12).max(72) }),
   unlock_template: z.object({ template_id: text, password: z.string().min(12).max(72) }),
   create_template: z.object({ name: text, framework: z.enum(["MSN", "Malta", "ALL"]), category: text, version: text, source_template_id: text.optional() }),
-  save_template_item: z.object({ template_id: text, item_id: text.optional(), expected_revision: z.uuid().optional(), source_code: text, description: text, location: optional, pack_description: optional, baseline_packs: z.coerce.number().finite().min(0).max(1000000), scaling: z.enum(["fixed", "band"]), unit_price: z.coerce.number().finite().min(0).max(1000000), attributes: z.record(z.string(), z.unknown()).default({}), share_price: z.boolean().optional() }),
+  save_template_item: z.object({ template_id: text, item_id: text.optional(), expected_revision: z.uuid().optional(), line_order: z.array(z.object({ id: text, revision: z.uuid().optional() })).min(1).max(10000).optional(), source_code: text, description: text, location: optional, pack_description: optional, baseline_packs: z.coerce.number().finite().min(0).max(1000000), scaling: z.enum(["fixed", "band"]), unit_price: z.coerce.number().finite().min(0).max(1000000), attributes: z.record(z.string(), z.unknown()).default({}), share_price: z.boolean().optional() }),
   delete_template: z.object({ template_id: text }),
   delete_template_item: z.object({ template_id: text, item_id: text, expected_revision: z.uuid().optional() }),
   publish_template: z.object({ template_id: text }),
@@ -183,7 +183,7 @@ export function applyDemoCommand(original: Workspace, input: unknown): Workspace
       if (action === "delete_template_item") data.template_items.splice(index, 1);
       else {
         if (data.template_items.some((i) => i.template_id === template.id && i.source_code === p.source_code && i.id !== p.item_id)) throw new Error("Line key already exists.");
-        const { share_price, item_id, expected_revision: _, ...values } = schemas.save_template_item.parse(payload);
+        const { share_price, item_id, expected_revision: _, line_order, ...values } = schemas.save_template_item.parse(payload);
         const line = { ...values, id: item_id || id };
         const maximum = templateMaximumPacks(line.attributes);
         if (line.attributes.maximum_packs !== undefined && (maximum === undefined || maximum > 1000000 ||
@@ -202,6 +202,12 @@ export function applyDemoCommand(original: Workspace, input: unknown): Workspace
           throw new Error("This item uses a shared price. Enter the shared amount or select Update shared price.");
         }
         if (index < 0) data.template_items.push(line); else data.template_items[index] = line;
+        if (line_order) {
+          const items = new Map(data.template_items.filter(item => item.template_id === template.id).map(item => [item.id, item]));
+          if (line_order.length !== items.size || new Set(line_order.map(row => row.id)).size !== items.size ||
+            line_order.some(row => !items.has(row.id))) throw new Error("This template changed while you were editing.");
+          line_order.forEach((row, position) => { items.get(row.id)!.attributes.sort_order = position; });
+        }
         if (share_price) for (const other of data.template_items) {
           if (templatePriceKey(other.attributes.item_id) === itemKey && templatePriceKey(other.pack_description) === packKey &&
             isEditableTemplate(data, other.template_id)) applyParentPrice(other, line.unit_price);

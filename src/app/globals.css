@@ -56,3 +56,5 @@ dialog .draft-controls { padding: 14px 25px 0; }
 .ipaid-import > label { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .ipaid-import .workflow-actions { padding-inline: 0; }
 .ipaid-import .workflow-actions p { margin-top: 4px; }
+
+.bag-colour-swatch { display: inline-block; inline-size: 0.7rem; block-size: 0.7rem; margin-inline-end: 0.35rem; border: 1px solid #15263840; border-radius: 50%; }

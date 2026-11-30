@@ -13,7 +13,7 @@ test("versioned template RPC protects history, price review, staff access and re
    create table auth.users(id uuid primary key);
    create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $$;
    grant usage on schema auth to authenticated; grant execute on function auth.uid() to authenticated;`);
-  for (const file of ["202610270001_workspace.sql", "202611200001_templates.sql", "202611200002_check_edits.sql", "202611200003_workflow.sql", "202611240001_template_review.sql", "202611240002_template_shared_prices.sql", "202611240003_template_quantity_caps.sql", "202611250001_template_edit_revisions.sql", "202611250002_template_names_and_locks.sql"]) await db.exec(await readFile(new URL(`../supabase/migrations/${file}`, import.meta.url), "utf8"));
+  for (const file of ["202610270001_workspace.sql", "202611200001_templates.sql", "202611200002_check_edits.sql", "202611200003_workflow.sql", "202611240001_template_review.sql", "202611240002_template_shared_prices.sql", "202611240003_template_quantity_caps.sql", "202611250001_template_edit_revisions.sql", "202611250002_template_names_and_locks.sql", "202611300001_template_line_order.sql"]) await db.exec(await readFile(new URL(`../supabase/migrations/${file}`, import.meta.url), "utf8"));
   const staff="00000000-0000-0000-0000-000000000001";
   await db.exec(`insert into auth.users values ('${staff}'); insert into public.staff_members values ('${staff}','Tester'); set role authenticated;`);
   const command=async(action:string,payload:object)=>(await db.query<{id:string}>("select public.workspace_command($1,$2::jsonb) as id",[action,JSON.stringify(payload)])).rows[0].id;
@@ -91,6 +91,18 @@ test("versioned template RPC protects history, price review, staff access and re
   await assert.rejects(()=>command("unlock_template",{template_id:draftB,password:"wrong passphrase"}),/Incorrect template passphrase/);
   await command("unlock_template",{template_id:draftB,password});
   assert.equal((await db.query<{edit_locked:boolean}>("select edit_locked from public.kit_templates where id=$1",[draftB])).rows[0].edit_locked,false);
+  const ordered = (await db.query<{id:string;edit_revision:string;pack_description:string;source_code:string}>(
+    "select id,edit_revision,pack_description,source_code from public.template_items where template_id=$1 order by source_code desc",[clone])).rows;
+  const moved=ordered[0];
+  const reorder={...base,template_id:clone,item_id:moved.id,expected_revision:moved.edit_revision,
+    source_code:moved.source_code,pack_description:moved.pack_description,location:"New bag",
+    attributes:{...reviewed,bag_colour:"#224488"},line_order:ordered.map(line=>({id:line.id,revision:line.edit_revision}))};
+  const saveOrder=()=>db.query("select public.save_reordered_template_item($1::jsonb)",[JSON.stringify(reorder)]);
+  await saveOrder();
+  const savedOrder=(await db.query<{id:string;location:string;colour:string}>("select id,location,attributes->>'bag_colour' as colour from public.template_items where template_id=$1 order by (attributes->>'sort_order')::int",[clone])).rows;
+  assert.deepEqual(savedOrder.map(row=>row.id),ordered.map(row=>row.id));
+  assert.deepEqual(savedOrder[0],{id:moved.id,location:"New bag",colour:"#224488"});
+  await assert.rejects(saveOrder(),/changed while you were editing/);
   await command("delete_template",{template_id:draftB});
   assert.equal((await db.query("select id from public.template_items where template_id=$1",[draftB])).rows.length,0);
   assert.equal((await db.query("select id from public.template_items where template_id=$1",[clone])).rows.length,2);

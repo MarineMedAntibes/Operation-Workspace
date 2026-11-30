@@ -16,7 +16,7 @@ import CheckWorkspace from "./check-workspace";
 import { checkItemsInWorkbookOrder } from "@/lib/workbook-order";
 
 type Page = "Overview" | "Kit checks" | "Clients" | "Vessels" | "Vendors" | "Catalogue" | "Templates" | "Forecast" | "Finance" | "Import review" | "Staff workspace" | "iPaidThat history";
-type Modal = { title: string; action: Action; fixed?: Record<string, unknown>; fields: Field[] };
+type Modal = { resumeCheck?: string; title: string; action: Action; fixed?: Record<string, unknown>; fields: Field[] };
 type Field = { name: string; label: string; type?: string; options?: { value: string; label: string }[]; value?: string | number; checked?: boolean; required?: boolean };
 const navigation = [
   { label: "Overview" as Page, icon: LayoutDashboard }, { label: "Kit checks" as Page, icon: ClipboardCheck },
@@ -75,6 +75,7 @@ export default function WorkspaceApp({ initial, demo }: { initial: Workspace; de
   const [forecastMonth, setForecastMonth] = useState("");
   const [forecastMode, setForecastMode] = useState("visit");
   const [draftVessel, setDraftVessel] = useState("");
+  const selectedDraftVessel = data.vessels.find(vessel => vessel.id === draftVessel);
   const [inlineClient, setInlineClient] = useState(false);
   const [clientActivity, setClientActivity] = useState("");
   const [clientSeason, setClientSeason] = useState("");
@@ -107,6 +108,7 @@ export default function WorkspaceApp({ initial, demo }: { initial: Workspace; de
         next = result.partial === "line" ? { ...data, check_items: data.check_items.map(item => item.id === result.item.id ? result.item : item), batches: [...data.batches.filter(batch => batch.check_item_id !== result.item.id), ...result.batches] } : result;
       }
       setData(next); setModal(null); setNotice("Changes saved.");
+      if (action === "update_vessel" && modal?.resumeCheck) openKitCheck(next, modal.resumeCheck);
       if (action === "create_check") {
         const created = next.kit_checks.find((c) => !data.kit_checks.some((old) => old.id === c.id));
         if (created) { setSelected(created.id); setPage("Kit checks"); setTab("Assessment"); }
@@ -127,11 +129,15 @@ export default function WorkspaceApp({ initial, demo }: { initial: Workspace; de
 
   function navigate(next: Page) { if (page === "Templates" && next !== page && templateDirty && !window.confirm("Discard unsaved template changes?")) return; setPage(next); setSelected(null); setSearch(""); setError(""); setNotice(""); }
   function openCheck(c: KitCheck) { setSelected(c.id); setPage("Kit checks"); setSearch(""); setTab(c.status === "packing" ? "Pick & pack" : c.status === "awaiting_approval" ? "Quote" : "Assessment"); }
-  function newCheck() {
-    setDraftVessel("");
+  function newCheck() { openKitCheck(data); }
+
+  function openKitCheck(workspace: Workspace, vesselId = "") {
+    setDraftVessel(vesselId);
     setModal({ title: "Start a kit check", action: "create_check", fields: [
-      { name: "vessel_id", label: "Vessel", options: data.vessels.filter((v) => v.client_id).map((v) => ({ value: v.id, label: `${v.name} · ${v.framework} · ${v.crew} crew` })) },
-      { name: "template_id", label: "Kit template", options: data.kit_templates.filter((t) => t.published).map((t) => ({ value: t.id, label: `${t.name} · ${t.version}` })) },
+      { name: "vessel_id", label: "Vessel", value: vesselId, options: [...workspace.vessels].sort((a, b) => a.name.localeCompare(b.name)).map((v) => ({
+        value: v.id, label: `${v.name} · ${v.framework} · ${v.crew} crew${v.client_id ? "" : " · Client required"}`,
+      })) },
+      { name: "template_id", label: "Kit template", options: workspace.kit_templates.filter((t) => t.published).map((t) => ({ value: t.id, label: `${t.name} · ${t.version}` })) },
       { name: "check_date", label: "Check date", type: "date", value: today() },
       { name: "job_type", label: "Job type", options: ["Routine Refill", "Category Swap", "Restructure", "New Build"].map((s) => ({ value: s, label: s })) },
     ] });
@@ -147,11 +153,11 @@ export default function WorkspaceApp({ initial, demo }: { initial: Workspace; de
     setModal({ title: record ? `Edit ${kind}` : `Add a ${kind}`, action: record ? `update_${kind}` : `create_${kind}`, fixed: record && { id: record.id }, fields });
   }
 
-  function vesselModal(record?: Vessel) {
+  function vesselModal(record?: Vessel, resumeCheck = false) {
     setInlineClient(false);
-    setModal({ title: record ? "Edit vessel" : "Add a vessel", action: record ? "update_vessel" : "create_vessel", fixed: record && { id: record.id }, fields: [
+    setModal({ title: record ? "Edit vessel" : "Add a vessel", action: record ? "update_vessel" : "create_vessel", resumeCheck: resumeCheck ? record?.id : undefined, fixed: record && { id: record.id }, fields: [
       { name: "name", label: "Vessel name", value: record?.name },
-      { name: "client_id", label: "Vessel contact or management company", required: false, value: record?.client_id ?? "", options: [
+      { name: "client_id", label: "Vessel contact or management company", required: resumeCheck, value: record?.client_id ?? "", options: [
         ...[...data.clients].sort((a,b) => a.name.localeCompare(b.name)).map(c => ({ value: c.id, label: c.name })),
         { value: "__new__", label: "Add a new client…" },
       ] },
@@ -289,7 +295,7 @@ export default function WorkspaceApp({ initial, demo }: { initial: Workspace; de
         <footer className="page-footer">Marine Medical Antibes<span>Staff workspace · review and issue documents through your approved process.</span></footer>
       </main>
     </div>
-    {modal && <Dialog title={modal.title} onClose={() => { if (!busy) { setModal(null); setError(""); } }}><DraftForm busy={busy} onDraftChange={form => {
+    {modal && <Dialog key={modal.action} title={modal.title} onClose={() => { if (!busy) { setModal(null); setError(""); } }}><DraftForm busy={busy} onDraftChange={form => {
       const values = new FormData(form);
       setInlineClient(values.get("client_id") === "__new__");
       if (modal.action === "create_check") setDraftVessel(String(values.get("vessel_id") ?? ""));
@@ -301,13 +307,22 @@ export default function WorkspaceApp({ initial, demo }: { initial: Workspace; de
         payload.new_client = Object.fromEntries(contactFields(true).map(field => [field.name, form.get(`new_${field.name}`) ?? ""]));
       }
       if ("expiry_month" in payload) { payload.expiry = payload.expiry_month ? `${payload.expiry_month}-01` : ""; delete payload.expiry_month; }
+      if (modal.action === "create_check" && selectedDraftVessel && !selectedDraftVessel.client_id) {
+        setError("Assign a client to this vessel before starting its kit check.");
+        return;
+      }
       void command(modal.action, payload);
     }}><div className="form-fields">{modal.fields.map((field) => <label className={field.type === "checkbox" ? "checkbox-label" : ""} key={field.name}>{field.type !== "checkbox" && field.label}{field.options ? <select name={field.name} required={field.required !== false} defaultValue={field.value ?? ""} onChange={e=>{if(modal.action==="create_check"&&field.name==="vessel_id"){const template=e.currentTarget.form?.elements.namedItem("template_id") as HTMLSelectElement|null;if(template)template.value="";}}}><option value="" disabled={field.required !== false}>{field.name === "client_id" ? "Assign later" : field.name === "active_season" ? "No active season" : field.required === false ? "Unassigned" : "Select…"}</option>{field.options.map((o) => {
         const template = modal.action === "create_check" && field.name === "template_id" && draftVessel
           ? data.kit_templates.find(t => t.id === o.value) : undefined;
         const incompatible = !!template && template.framework !== "ALL" && template.framework !== data.vessels.find(v => v.id === draftVessel)?.framework;
         return <option key={o.value} value={o.value} hidden={incompatible} disabled={incompatible}>{o.label}</option>;
-      })}</select> : <input name={field.name} type={field.type ?? "text"} required={field.type !== "checkbox" && field.required !== false} min={field.type === "number" ? 0 : undefined} step={field.type === "number" ? "any" : undefined} defaultValue={field.value} defaultChecked={field.type === "checkbox" ? field.checked : undefined} maxLength={field.type ? undefined : 4000} />}{field.type === "checkbox" && field.label}</label>)}{modal.fields.some(field => field.name === "client_id") && <fieldset hidden={!inlineClient} disabled={!inlineClient}><legend>New client contact</legend>{contactFields(true).map(field => <label key={field.name}>{field.label}<input name={`new_${field.name}`} type={field.type ?? "text"} required={field.required !== false} /></label>)}</fieldset>}</div>{error && <div className="error" role="alert">{error}</div>}<div className="dialog-footer"><button type="button" className="secondary" disabled={busy} onClick={() => { setModal(null); setError(""); }}>Cancel</button><button className="primary" disabled={busy}>{busy ? "Saving…" : "Save and continue"}<ArrowRight size={15} /></button></div></DraftForm></Dialog>}
+      })}</select> : <input name={field.name} type={field.type ?? "text"} required={field.type !== "checkbox" && field.required !== false} min={field.type === "number" ? 0 : undefined} step={field.type === "number" ? "any" : undefined} defaultValue={field.value} defaultChecked={field.type === "checkbox" ? field.checked : undefined} maxLength={field.type ? undefined : 4000} />}{field.type === "checkbox" && field.label}</label>)}{modal.fields.some(field => field.name === "client_id") && <fieldset hidden={!inlineClient} disabled={!inlineClient}><legend>New client contact</legend>{contactFields(true).map(field => <label key={field.name}>{field.label}<input name={`new_${field.name}`} type={field.type ?? "text"} required={field.required !== false} /></label>)}</fieldset>}
+      {modal.action === "create_check" && selectedDraftVessel && !selectedDraftVessel.client_id && <div className="info">
+        <p>Assign a client to {selectedDraftVessel.name} before starting this check.</p>
+        <button type="button" className="secondary" disabled={busy} onClick={() => { setError(""); vesselModal(selectedDraftVessel, true); }}>Assign client and continue</button>
+      </div>}
+    </div>{error && <div className="error" role="alert">{error}</div>}<div className="dialog-footer"><button type="button" className="secondary" disabled={busy} onClick={() => { setModal(null); setError(""); }}>Cancel</button><button className="primary" disabled={busy}>{busy ? "Saving…" : "Save and continue"}<ArrowRight size={15} /></button></div></DraftForm></Dialog>}
     {directory && check && <Dialog title="Working kit directory" onClose={() => setDirectory(false)}><div className="print-area"><h2>Marine Medical · {vesselName(check.vessel_id)}</h2><p>{shortDate(check.check_date)} · Coverage until {shortDate(check.valid_until)}</p><p>Working contents record · not a certificate of conformity</p><Directory check={check} data={data} vessel={vesselName(check.vessel_id)} /></div><div className="dialog-footer"><button className="primary" onClick={() => window.print()}>Print directory</button></div></Dialog>}
   </div>;
 }

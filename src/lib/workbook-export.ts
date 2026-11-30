@@ -133,13 +133,20 @@ export async function buildWorkbookExport({ data, checkId }: { data: Workspace; 
   for (const line of source.lines) sourceByKey.set(normal(line.line_key), line as SourceLine);
   const rows = checkItemsInWorkbookOrder(data, check.id);
   const missing: string[] = [];
+  const usedSourceRows = new Set<number>();
   let reconciliationRow = 7;
   for (const item of rows) {
     const attrs = item.attributes ?? {};
     const itemId = String(attrs.item_id ?? item.source_code.split("|")[0]);
-    const line = sourceByKey.get(normal(itemId + "|" + item.location));
-    if (!line) { missing.push(itemId + " / " + item.location); continue; }
+    const layoutKey = typeof attrs.workbook_layout_key === "string" ? attrs.workbook_layout_key : itemId + "|" + item.location;
+    const line = sourceByKey.get(normal(layoutKey));
+    if (!line || usedSourceRows.has(line.arrival_row)) { missing.push(itemId + " / " + item.location); continue; }
     const r = line.arrival_row, p = line.pick_row;
+    usedSourceRows.add(r);
+    if (item.location !== line.location) {
+      set("3. ARRIVAL CHECK", `B${r}`, item.location);
+      set("5. PICK & FILL", `C${p}`, item.location);
+    }
     const own = data.batches.filter(batch => batch.check_item_id === item.id && !batch.voided_at);
     const old = expiryGroups(own.filter(batch => batch.kind !== "supplied"), item);
     const supplied = expiryGroups(own.filter(batch => batch.kind === "supplied"), item);

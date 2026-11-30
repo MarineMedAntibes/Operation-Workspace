@@ -5,6 +5,7 @@ import type { Template, TemplateItem, Workspace } from "@/lib/types";
 import type { Action } from "@/lib/commands";
 import { requiredPacks } from "@/lib/rules";
 import { isTemplateLineReviewed, templateCrewBands, templateLineIssues, templateMaximumPacks, templatePriceKey } from "@/lib/template-review";
+import { bagColour } from "@/lib/bag-colour";
 import DraftForm from "./draft-form";
 import { inWorkbookOrder, workbookPosition } from "@/lib/workbook-order";
 
@@ -137,10 +138,31 @@ export default function TemplatesPage({ data, demo, busy, dirty, onDirtyChange, 
     }
     for (const key of ["item_id", "dose_route", "uses", "side_effects", "statutory_section", "notes"]) attrs[key] = String(form.get(key) ?? "");
     for (const key of ["ned", "refrigerated", "masters_safe", "flammable"]) attrs[key] = form.has(key);
-    const payload = { share_price: form.has("share_price"), template_id: template.id, ...(original ? { item_id: original.id, expected_revision: original.edit_revision } : {}), source_code: String(form.get("source_code")), description: String(form.get("description")), location: String(form.get("location")), pack_description: String(form.get("pack_description")), baseline_packs: Number(quantity), scaling, unit_price: Number(price), attributes: attrs };
+    const location = String(form.get("location") ?? "").trim();
+    if (original && location !== original.location && !attrs.workbook_layout_key) {
+      attrs.workbook_layout_key = String(original.attributes.line_key ||
+        `${original.attributes.item_id || original.source_code.split("|")[0]}|${original.location}`);
+    }
+    if (form.has("use_bag_colour")) attrs.bag_colour = String(form.get("bag_colour"));
+    else delete attrs.bag_colour;
+    const index = original ? lines.findIndex(line => line.id === original.id) : -1;
+    const position = index >= 0 ? Number(form.get("line_position")) - 1 : -1;
+    if (index >= 0 && (!Number.isInteger(position) || position < 0 || position >= lines.length)) {
+      setEditError("Choose a valid position in this template.");
+      return;
+    }
+    let reordered: TemplateItem[] | undefined;
+    if (original && index >= 0 && position !== index) {
+      reordered = [...lines];
+      reordered.splice(index, 1);
+      reordered.splice(position, 0, original);
+    }
+    const payload = { ...(reordered ? { line_order: reordered.map(line => ({ id: line.id, revision: line.edit_revision })) } : {}),
+      share_price: form.has("share_price"), template_id: template.id, ...(original ? { item_id: original.id, expected_revision: original.edit_revision } : {}), source_code: String(form.get("source_code")), description: String(form.get("description")), location, pack_description: String(form.get("pack_description")), baseline_packs: Number(quantity), scaling, unit_price: Number(price), attributes: attrs };
     if (await command("save_template_item", payload)) {
-      const index = original ? lines.findIndex(line => line.id === original.id) : -1;
-      const next = [...lines.slice(index + 1), ...lines.slice(0, Math.max(0, index))]
+      const reviewOrder = reordered ?? lines;
+      const reviewIndex = reordered ? position : index;
+      const next = [...reviewOrder.slice(reviewIndex + 1), ...reviewOrder.slice(0, Math.max(0, reviewIndex))]
         .find(line => !isTemplateLineReviewed(line));
       setLastSaved(String(payload.description));
       setEditing(null);
@@ -205,6 +227,10 @@ export default function TemplatesPage({ data, demo, busy, dirty, onDirtyChange, 
           {field("item_id", "Original Item ID", editing === "new" ? "" : editing.attributes.item_id)}
           {field("description", "Description / medicine and dose", editing === "new" ? "" : editing.description, "text", true)}
           {field("location", "Bag / location", editing === "new" ? "" : editing.location)}
+          {editing !== "new" && <label>Line position<input name="line_position" type="number" min={1} max={lines.length} step={1}
+            required defaultValue={lines.findIndex(line => line.id === editing.id) + 1} /></label>}
+          <label>Bag colour<input name="bag_colour" type="color" defaultValue={editing === "new" ? "#5787d4" : bagColour(editing)} /></label>
+          <label className="checkbox-label"><input name="use_bag_colour" type="checkbox" defaultChecked={editing !== "new" && !!editing.attributes.bag_colour} />Use custom bag colour</label>
           {field("pack_description", "Pack size / breakdown", editing === "new" ? "" : editing.pack_description)}
           {field("baseline_packs", "Baseline packs at 10 crew", baseline, "number")}
           <label>Scaling<select name="scaling" defaultValue={editing === "new" ? "fixed" : editing.scaling}><option value="fixed">Fixed — any crew band</option><option value="band">Scales — crew band / 10</option></select></label>
@@ -225,7 +251,7 @@ export default function TemplatesPage({ data, demo, busy, dirty, onDirtyChange, 
           <div className="template-actions"><button className="primary" disabled={busy}>Save line</button><button className="secondary" value="next" disabled={busy}>Save and review next</button></div><button className="secondary" type="button" onClick={() => openLine(null)}>Cancel</button>
         </DraftForm>}
         <div className="toolbar template-line-filters"><input aria-label="Search template lines" placeholder="Find item, bag or code…" value={search} onChange={(e) => setSearch(e.target.value)} /><label className="checkbox-label"><input type="checkbox" checked={needsReview} onChange={e => setNeedsReview(e.target.checked)} />Needs review only</label></div>
-        <div className="table-wrap"><table><thead><tr><th>Item / bag</th><th>Baseline packs</th><th>Scaling</th>{templateCrewBands.map(band => <th key={band}>{band} crew</th>)}<th>Expiry / storage</th><th>Sell / pack</th><th>Review</th><th>Actions</th></tr></thead><tbody>{lines.filter((i) => `${i.description} ${i.source_code} ${i.location}`.toLowerCase().includes(search.toLowerCase()) && (!needsReview || !isTemplateLineReviewed(i))).map((i) => <tr key={i.id}><td><strong>{i.description}</strong><small>{String(i.attributes.item_id ?? i.source_code)}</small><small>{i.location} · {i.pack_description}</small><small>{String(i.attributes.statutory_section ?? "")}</small></td><td>{i.attributes.requirement_unknown ? "Missing" : i.baseline_packs}</td><td>{i.scaling === "fixed" ? "Fixed" : templateMaximumPacks(i.attributes) === undefined ? "Scales" : `Scales up to ${templateMaximumPacks(i.attributes)} packs`}</td>{templateCrewBands.map(band => <td key={band}>{i.attributes.requirement_unknown ? "-" : requiredPacks(Number(i.baseline_packs), i.scaling, band, templateMaximumPacks(i.attributes))}</td>)}<td>{[i.attributes.ned && "NED", i.attributes.refrigerated && "Refrigerated", i.attributes.masters_safe && "Master’s safe", i.attributes.flammable && "Flammable"].filter(Boolean).join(" · ") || "Dated"}</td><td>{i.attributes.price_missing ? "Price needs review" : packPrice.format(i.unit_price)}</td><td>{isTemplateLineReviewed(i) ? "Reviewed" : templateLineIssues(i).join(", ") || "Needs review"}</td><td>{!locked && <div className="row-actions"><button className="secondary compact" disabled={busy} onClick={() => openLine(i)}>Edit</button><button className="text-button" disabled={busy} onClick={() => { if (canLeave() && window.confirm(`Delete ${i.description} from this draft?`)) { setEditing(null); void command("delete_template_item", { template_id: template.id, item_id: i.id, expected_revision: i.edit_revision }); } }}>Delete</button></div>}</td></tr>)}</tbody></table></div>
+        <div className="table-wrap"><table><thead><tr><th>Position</th><th>Item / bag</th><th>Item ID</th><th>Pack breakdown</th><th>Baseline packs</th><th>Scaling</th>{templateCrewBands.map(band => <th key={band}>{band} crew</th>)}<th>Expiry / storage</th><th>Sell / pack</th><th>Review</th><th>Actions</th></tr></thead><tbody>{lines.filter((i) => `${i.description} ${i.attributes.item_id ?? ""} ${i.source_code} ${i.location} ${i.pack_description}`.toLowerCase().includes(search.toLowerCase()) && (!needsReview || !isTemplateLineReviewed(i))).map((i) => <tr key={i.id}><td>{lines.indexOf(i) + 1}</td><td><strong>{i.description}</strong><small><span className="bag-colour-swatch" style={{ backgroundColor: bagColour(i) }} aria-hidden="true" />{i.location}</small><small>{String(i.attributes.statutory_section ?? "")}</small></td><td><span className="item-code">{String(i.attributes.item_id || i.source_code)}</span></td><td>{i.pack_description || "Not set"}</td><td>{i.attributes.requirement_unknown ? "Missing" : i.baseline_packs}</td><td>{i.scaling === "fixed" ? "Fixed" : templateMaximumPacks(i.attributes) === undefined ? "Scales" : `Scales up to ${templateMaximumPacks(i.attributes)} packs`}</td>{templateCrewBands.map(band => <td key={band}>{i.attributes.requirement_unknown ? "-" : requiredPacks(Number(i.baseline_packs), i.scaling, band, templateMaximumPacks(i.attributes))}</td>)}<td>{[i.attributes.ned && "NED", i.attributes.refrigerated && "Refrigerated", i.attributes.masters_safe && "Master’s safe", i.attributes.flammable && "Flammable"].filter(Boolean).join(" · ") || "Dated"}</td><td>{i.attributes.price_missing ? "Price needs review" : packPrice.format(i.unit_price)}</td><td>{isTemplateLineReviewed(i) ? "Reviewed" : templateLineIssues(i).join(", ") || "Needs review"}</td><td>{!locked && <div className="row-actions"><button className="secondary compact" disabled={busy} onClick={() => openLine(i)}>Edit</button><button className="text-button" disabled={busy} onClick={() => { if (canLeave() && window.confirm(`Delete ${i.description} from this draft?`)) { setEditing(null); void command("delete_template_item", { template_id: template.id, item_id: i.id, expected_revision: i.edit_revision }); } }}>Delete</button></div>}</td></tr>)}</tbody></table></div>
       </>}
       {!template && !creating && <div className="empty"><h3>Manage your kit lists</h3><p>Choose a version to review its requirements, or create a new draft.</p></div>}
     </section>
