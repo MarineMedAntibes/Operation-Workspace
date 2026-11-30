@@ -46,8 +46,13 @@ try{
  await page.getByRole("button",{name:"Add legacy item"}).click();
  await expect(page.getByRole("cell",{name:"Example bridge extra",exact:true})).toBeVisible();
  await page.getByRole("tab",{name:"Arrival check",exact:true}).click();
- const cards=page.locator("[data-fast-row]");const count=await cards.count();
+ const cards=page.locator("[data-fast-row]");
+ const jump=page.getByRole("combobox",{name:"Jump to item"});
+ await expect(cards).toHaveCount(1);
+ const ids=(await jump.locator("option").evaluateAll(options=>options.map(option=>option.value))).filter(Boolean);
+ const count=ids.length;
  const firstCard=cards.first();
+ await jump.selectOption(ids[0]);
  const firstPacks=firstCard.locator('input[type="number"]').first();
  const startingPacks=await firstPacks.inputValue();
  const editedPacks=startingPacks==="2"?"3":"2";
@@ -58,17 +63,18 @@ try{
  await stockDraft.getByRole("button",{name:"Redo",exact:true}).click();
  await expect(firstPacks).toHaveValue(editedPacks);
  for(let n=0;n<count;n++){
-  const card=cards.nth(n);await card.locator('input[type="number"]').nth(0).fill("0");await card.locator('input[type="number"]').nth(1).fill("0");
-  await card.getByRole("button",{name:"Save & next",exact:true}).click();await expect(card.locator(".complete-flag")).toHaveText("ASSESSED");
+  await jump.selectOption(ids[n]);const card=cards.first();
+  for(const packs of await card.locator('input[type="number"]').all())await packs.fill("0");
+  await card.getByRole("button",{name:"Save & next",exact:true}).click();await expect(jump).toBeEnabled();await jump.selectOption(ids[n]);await expect(card.locator(".complete-flag")).toHaveText("ASSESSED");
  }
  await page.screenshot({path:".qa/arrival-desktop.png",fullPage:true});
  await page.getByRole("tab",{name:"Cost analysis",exact:true}).click();
  await page.getByRole("button",{name:"Prepare quote snapshot"}).click();
  await page.getByRole("button",{name:"Record client approval"}).click();
  for(let n=0;n<count;n++){
-  const card=cards.nth(n),quantity=await card.locator(".line-metrics span").filter({hasText:"To add"}).locator("b").innerText();
+  await jump.selectOption(ids[n]);const card=cards.first(),quantity=await card.locator(".line-metrics span").filter({hasText:"To add"}).locator("b").innerText();
   await card.locator('input[type="number"]').nth(0).fill(quantity);await card.locator('input[placeholder="02/28"]').nth(0).fill("02/29");
-  await card.getByRole("button",{name:"Save packing & next"}).click();await expect(card.locator(".complete-flag")).toHaveText("PACKED");
+  await card.getByRole("button",{name:"Save packing & next"}).click();await expect(jump).toBeEnabled();await jump.selectOption(ids[n]);await expect(card.locator(".complete-flag")).toHaveText("PACKED");
  }
  await page.getByRole("button",{name:"Revise quote",exact:true}).click();await page.getByLabel("Revision reason").fill("Example sourcing change");await page.getByRole("button",{name:"Reopen assessment"}).click();
  await cards.nth(0).getByRole("button",{name:"Substitute / quantity / price"}).click();

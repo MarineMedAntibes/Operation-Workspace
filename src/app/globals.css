@@ -86,3 +86,13 @@ dialog .draft-controls { padding: 14px 25px 0; }
 
 .expiry-slots { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 @media (max-width: 1100px) { .expiry-slots { grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); } }
+
+.guided-check .fast-toolbar { position: static; margin-bottom: 16px; }
+.guided-check .guided-jump { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr); margin-top: 16px; }
+.guided-jump label { display: grid; gap: 6px; min-width: 0; }
+.guided-jump input, .guided-jump select { width: 100%; }
+.guided-bag-label { display: flex; align-items: center; margin-top: 6px; }
+.guided-navigation { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-block: 12px; }
+.guided-navigation span { margin-inline-end: auto; }
+.guided-save-hint { color: var(--muted); margin-bottom: 12px; }
+@media (max-width: 700px) { .guided-check .guided-jump { grid-template-columns: 1fr; } }

@@ -12,9 +12,9 @@ export function demoWorkspace({ includeExamples = true } = {}): Workspace {
     vendor_products: [{ id: "vp-demo", vendor_id: "vendor-demo", description: "Sterile dressing", sku: "DEMO-01", pack_description: "Pack of 10", price: 12 }],
     kit_templates: [{ id: "template-demo", name: "Demonstration kit", framework: "MSN", category: "CAT B", version: "Preview only", published: true }],
     template_items: [
-      { id: "ti-1", template_id: "template-demo", source_code: "DEMO-01", description: "Sterile dressings", location: "First aid bag", pack_description: "Pack of 10", baseline_packs: 1, scaling: "band", unit_price: 18, attributes: {} },
-      { id: "ti-2", template_id: "template-demo", source_code: "DEMO-02", description: "Disposable examination gloves", location: "Equipment bag", pack_description: "Box of 100", baseline_packs: 1, scaling: "fixed", unit_price: 12, attributes: {} },
-      { id: "ti-3", template_id: "template-demo", source_code: "DEMO-03", description: "Digital thermometer", location: "Equipment bag", pack_description: "Each", baseline_packs: 1, scaling: "fixed", unit_price: 22, attributes: {} },
+      { id: "ti-1", template_id: "template-demo", source_code: "DEMO-01", description: "Sterile dressings", location: "First aid bag", pack_description: "Pack of 10", baseline_packs: 1, scaling: "band", unit_price: 18, attributes: { item_type: "[E]" } },
+      { id: "ti-2", template_id: "template-demo", source_code: "DEMO-02", description: "Disposable examination gloves", location: "Equipment bag", pack_description: "Box of 100", baseline_packs: 1, scaling: "fixed", unit_price: 12, attributes: { item_type: "[E]" } },
+      { id: "ti-3", template_id: "template-demo", source_code: "DEMO-03", description: "Digital thermometer", location: "Equipment bag", pack_description: "Each", baseline_packs: 1, scaling: "fixed", unit_price: 22, attributes: { item_type: "[E]" } },
     ],
     kit_checks: [], check_items: [], batches: [], quotes: [],
   };

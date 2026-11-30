@@ -1,5 +1,4 @@
 "use client";
-import { ChevronDown, ChevronRight } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Workspace, KitCheck, CheckItem } from "@/lib/types";
 import type { Action } from "@/lib/commands";
@@ -11,7 +10,7 @@ import { bagColour } from "@/lib/bag-colour";
 
 type Props={data:Workspace;check:KitCheck;phase:"arrival"|"supply";busy:boolean;command:(action:Action,payload:Record<string,unknown>)=>Promise<boolean|undefined>;edit:(item:CheckItem)=>void;serverError?:string};
 type Draft={quantity:string;expiry:string;no_expiry:boolean};
-function Line({data,check,item,phase,busy,command,edit,serverError,onFocus}:Props&{item:CheckItem;onFocus:()=>void}){
+function Line({data,check,item,phase,busy,command,edit,serverError,onAdvance,onDirtyChange}:Props&{item:CheckItem;onAdvance:()=>void;onDirtyChange:(dirty:boolean)=>void}){
  const batches=activeBatches(data,item,phase), token=batches.map(b=>b.id).sort().join();
  const history=useDraftHistory<Draft[]>([]),[error,setError]=useState("");
  const {value:slots,edit:setSlots,reset}=history;
@@ -57,11 +56,7 @@ function Line({data,check,item,phase,busy,command,edit,serverError,onFocus}:Prop
    if(!ok){setError("Could not save. Check the message above.");return;}
    reset(slots);
    setSavedAutomatically(automatic);
-   if(advance){
-    const visible=Array.from(document.querySelectorAll<HTMLElement>("[data-fast-row]")).filter(row=>!row.closest("[hidden]"));
-    const next=visible[visible.findIndex(row=>row.dataset.fastRow===item.id)+1]?.dataset.fastRow;
-    if(next)requestAnimationFrame(()=>document.querySelector<HTMLInputElement>(`[data-fast-row="${CSS.escape(next)}"] input[type=number]`)?.focus());
-   }
+   if(advance)onAdvance();
   }finally{setSaving(false);}
  }
  useEffect(()=>{
@@ -69,13 +64,15 @@ function Line({data,check,item,phase,busy,command,edit,serverError,onFocus}:Prop
   const timer=window.setTimeout(()=>void save(false,true),900);
   return()=>window.clearTimeout(timer);
  },[history.dirty,locked,busy,saving,slots,token,check.valid_until,item.required_packs]);
+ useEffect(()=>{onDirtyChange(history.dirty);},[history.dirty,onDirtyChange]);
+ useEffect(()=>()=>onDirtyChange(false),[onDirtyChange]);
  useEffect(()=>{
   if(!history.dirty)return;
   const warn=(event:BeforeUnloadEvent)=>{event.preventDefault();event.returnValue="";};
   window.addEventListener("beforeunload",warn);
   return()=>window.removeEventListener("beforeunload",warn);
  },[history.dirty]);
- return <article style={item.attributes?.bag_colour ? { borderInlineStartColor: bagColour(item) } : undefined} data-fast-row={item.id} onFocus={onFocus} className={`fast-line ${ready?"line-ready":"line-open"}`}><header><div><span className="item-code">{String(item.attributes?.item_id || item.source_code)}</span><h3>{item.description}</h3><div className="check-pack-breakdown"><small>Pack breakdown</small><p>{item.pack_description || "Not set"}</p></div>{item.attributes?.requirement_unknown?<p className="error">Required quantity is unknown. Use the line editor to confirm it.</p>:null}{item.attributes?.price_missing?<p className="info">Sell price needs review in the line editor.</p>:null}</div><span className={`complete-flag ${ready?"is-complete":"is-open"}`}>{ready?phase==="arrival"?"ASSESSED":"PACKED":phase==="arrival"?"TO CHECK":"TO PACK"}</span></header>
+ return <article style={item.attributes?.bag_colour ? { borderInlineStartColor: bagColour(item) } : undefined} data-fast-row={item.id} className={`fast-line ${ready?"line-ready":"line-open"}`}><header><div><span className="item-code">{String(item.attributes?.item_id || item.source_code)}</span><h3>{item.description}</h3><p className="guided-bag-label"><span className="bag-colour-swatch" aria-hidden="true" style={{backgroundColor:bagColour(item)}}/>{item.location||"Unassigned bag"}</p><div className="check-pack-breakdown"><small>Pack breakdown</small><p>{item.pack_description || "Not set"}</p></div>{item.attributes?.requirement_unknown?<p className="error">Required quantity is unknown. Use the line editor to confirm it.</p>:null}{item.attributes?.price_missing?<p className="info">Sell price needs review in the line editor.</p>:null}</div><span className={`complete-flag ${ready?"is-complete":"is-open"}`}>{ready?phase==="arrival"?"ASSESSED":"PACKED":phase==="arrival"?"TO CHECK":"TO PACK"}</span></header>
  <div className="line-metrics"><span>Required <b>{item.required_packs}</b></span><span>Kept <b>{q.kept}</b></span><span>To add <b>{q.needed}</b></span><span>Still to pack <b>{q.outstanding}</b></span></div>
  {!locked&&<DraftActions {...history} busy={busy} onSave={()=>void save()} label="Stock line draft" />}
  {savedAutomatically&&!history.dirty&&<small role="status">Autosaved</small>}
@@ -85,34 +82,74 @@ function Line({data,check,item,phase,busy,command,edit,serverError,onFocus}:Prop
  {error&&<p className="error" role="alert">{serverError||error}</p>}<footer>{!locked&&<><button className="primary" disabled={busy} onClick={()=>void save(true)}>{phase==="arrival"?"Save & next":"Save packing & next"}</button><button className="secondary" disabled={busy} onClick={()=>edit(item)}>{phase==="supply"?"Substitute":"Substitute / quantity / price"}</button>{phase==="arrival"&&<button className="secondary" disabled={busy} onClick={()=>command("set_kill_line",{item_id:item.id,kill_line:!item.kill_line})}>{item.kill_line?"Restore restocking":"No restock / kill line"}</button>}</>}<small>{phase==="arrival"?"Valid entries save and mark the line checked. Use Save & next to record zero stock.":"Valid entries save the total supplied packs for this line."}</small></footer></article>;
 }
 export default function FastCheckLines(props:Props){
- const [search,setSearch]=useState(""),[openOnly,setOpenOnly]=useState(false),[bag,setBag]=useState("");
- const [focused,setFocused]=useState("");
- const [collapsed,setCollapsed]=useState(new Set<string>());
- const lines=checkItemsInWorkbookOrder(props.data,props.check.id),bags=[...new Set(lines.map(i=>i.location))];
- const visible=lines.filter(i=>(!bag||i.location===bag)&&`${i.description} ${i.attributes?.item_id??""} ${i.source_code} ${i.location} ${i.pack_description}`.toLowerCase().includes(search.toLowerCase())&&(!openOnly||focused===i.id||(props.phase==="arrival"?i.assessment_state==="unreviewed":quantities(i,props.data.batches).outstanding>0)));
- const groups=new Map<string,CheckItem[]>();
- for(const item of visible){
-  const group=groups.get(item.location)??[];
-  group.push(item);
-  groups.set(item.location,group);
+ const [selected,setSelected]=useState("");
+ const [search,setSearch]=useState("");
+ const [dirty,setDirty]=useState(false);
+ const lines=checkItemsInWorkbookOrder(props.data,props.check.id);
+ const templates=new Map(props.data.template_items.map(item=>[item.id,item]));
+ const groupNames=["Medication","Equipment","Unclassified"] as const;
+ const groups=new Map<string,CheckItem[]>(groupNames.map(name=>[name,[]]));
+ for(const item of lines){
+  const source=templates.get(item.template_item_id);
+  const labels=[item.attributes?.item_type,item.attributes?.item_id,item.source_code,
+   source?.attributes.item_type,source?.attributes.item_id,source?.source_code];
+  const tag=labels.map(value=>String(value??"").match(/\[([ME])\](?=\s*(?:\||$))/i)?.[1]?.toUpperCase()).find(Boolean);
+  groups.get(tag==="M"?"Medication":tag==="E"?"Equipment":"Unclassified")!.push(item);
  }
- function toggleBag(location:string){
-  setCollapsed(previous=>{
-   const next=new Set(previous);
-   if(!next.delete(location)) next.add(location);
-   return next;
-  });
+ const order=[...groups.values()].flat();
+ const isComplete=(item:CheckItem)=>item.assessment_state!=="unreviewed"&&
+  (props.phase==="arrival"||quantities(item,props.data.batches).outstanding===0);
+ const current=order.find(item=>item.id===selected)??order.find(item=>!isComplete(item))??order[0];
+ const index=order.findIndex(item=>item.id===current?.id);
+ const currentGroup=[...groups.entries()].find(([,items])=>items.some(item=>item.id===current?.id))?.[0];
+ const nextUnchecked=order.slice(index+1).find(item=>!isComplete(item))??order.slice(0,index).find(item=>!isComplete(item));
+ const complete=order.filter(isComplete).length;
+ const options=order.filter(item=>[item.description,item.attributes?.item_id,item.source_code,item.location].join(" ").toLowerCase().includes(search.trim().toLowerCase()));
+ const jumpOptions=options.some(item=>item.id===current?.id)||!current?options:[current,...options];
+ const navigationLocked=props.busy||dirty;
+ function go(item:CheckItem|undefined){
+  if(!item)return;
+  setSelected(item.id);
+  setSearch("");
+  setDirty(false);
  }
- const complete=lines.filter(i=>props.phase==="arrival"?i.assessment_state!=="unreviewed":quantities(i,props.data.batches).outstanding===0&&i.assessment_state!=="unreviewed").length;
- return <section className="fast-check"><div className="fast-toolbar"><h2>{props.phase==="arrival"?"Arrival check":"Pick & fill"} <span>{complete} / {lines.length} complete</span></h2><progress value={complete} max={lines.length||1}/><div><input aria-label="Find kit item" placeholder="Find item ID, name or bag…" value={search} onChange={e=>{setSearch(e.target.value);setCollapsed(new Set());}}/><select aria-label="Bag" value={bag} onChange={e=>{setBag(e.target.value);setCollapsed(new Set());}}><option value="">All bags in Excel order</option>{bags.map(b=><option key={b}>{b}</option>)}</select><label><input type="checkbox" checked={openOnly} onChange={e=>setOpenOnly(e.target.checked)}/>Only incomplete</label><button className="secondary" onClick={()=>setCollapsed(new Set())} disabled={![...groups.keys()].some(location=>collapsed.has(location))}>Expand all bags</button><button className="secondary" onClick={()=>setCollapsed(new Set(groups.keys()))} disabled={[...groups.keys()].every(location=>collapsed.has(location))}>Collapse all bags</button></div></div>
- {[...groups].map(([location,items])=><section className="check-bag" key={location}>
-  <h2 className="check-bag-heading" style={{borderInlineStartColor:bagColour(items[0])}}>
-   <button type="button" className="template-bag-toggle" aria-expanded={!collapsed.has(location)} onClick={()=>toggleBag(location)}>
-    <span className="template-bag-chevron" aria-hidden="true">{collapsed.has(location)?<ChevronRight size={24} strokeWidth={2.5}/>:<ChevronDown size={24} strokeWidth={2.5}/>}</span>
-    <span className="bag-colour-swatch" style={{backgroundColor:bagColour(items[0])}} aria-hidden="true"/>
-    <strong>{location||"Unassigned bag"}</strong><small>{items.length} {items.length===1?"line":"lines"}</small>
-   </button>
-  </h2>
-  <div hidden={collapsed.has(location)}>{items.map(item=><Line key={`${props.phase}:${item.id}`} {...props} item={item} onFocus={()=>setFocused(item.id)}/>)}</div>
- </section>)}{props.phase==="supply"&&props.check.status==="packing"&&<button className="primary" disabled={props.busy||complete!==lines.length} onClick={()=>props.command("finish",{check_id:props.check.id})}>Finish medical packing</button>}</section>;
+ useEffect(()=>{
+  if(current&&!selected)setSelected(current.id);
+ },[current,selected]);
+ return <section className="fast-check guided-check">
+  <div className="fast-toolbar">
+   <h2>{props.phase==="arrival"?"Arrival check":"Pick & fill"} <span>{complete} / {order.length} complete</span></h2>
+   <progress aria-label="Kit check progress" value={complete} max={order.length||1}/>
+   <div role="group" aria-label="Kit item groups">
+    {[...groups.entries()].filter(([,items])=>items.length).map(([name,items])=><button key={name} type="button"
+     className={currentGroup===name?"primary":"secondary"} aria-pressed={currentGroup===name} disabled={navigationLocked}
+     onClick={()=>go(items.find(item=>!isComplete(item))??items[0])}>
+     {name} {items.filter(isComplete).length}/{items.length}
+    </button>)}
+   </div>
+   <div className="guided-jump">
+    <label>Find an item<input aria-label="Find kit item" placeholder="Item ID, name or bag" value={search} onChange={e=>setSearch(e.target.value)}/></label>
+    <label>Jump to item<select aria-label="Jump to item" value={current?.id??""} disabled={navigationLocked||!current}
+     onChange={e=>go(order.find(item=>item.id===e.target.value))}>
+     {!current&&<option value="">No kit items</option>}
+     {jumpOptions.map(item=><option key={item.id} value={item.id}>
+      {isComplete(item)?"Complete":"Open"} · {String(item.attributes?.item_id||item.source_code)} · {item.description}
+     </option>)}
+    </select></label>
+   </div>
+   {search&&!options.length&&<p role="status">No matching items.</p>}
+  </div>
+  {current&&<>
+   <Line key={current.id} {...props} item={current} onDirtyChange={setDirty} onAdvance={()=>go(order[index+1])}/>
+   <div className="guided-navigation" aria-label="Item navigation">
+    <button className="secondary" disabled={navigationLocked||index<=0} onClick={()=>go(order[index-1])}>Previous</button>
+    <span>Item {index+1} of {order.length}</span>
+    <button className="secondary" disabled={navigationLocked||!nextUnchecked} onClick={()=>go(nextUnchecked)}>Next unchecked</button>
+    <button className="primary" disabled={navigationLocked||index>=order.length-1} onClick={()=>go(order[index+1])}>Next</button>
+   </div>
+   {dirty&&<p className="guided-save-hint" role="status">Wait for autosave or save the current item before moving on.</p>}
+  </>}
+  {props.phase==="supply"&&props.check.status==="packing"&&
+   <button className="primary" disabled={navigationLocked||complete!==order.length} onClick={()=>props.command("finish",{check_id:props.check.id})}>Finish medical packing</button>}
+ </section>;
 }
