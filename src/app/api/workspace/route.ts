@@ -15,6 +15,14 @@ export async function POST(request: Request) {
     const db = await supabase();
     const { data: { user } } = await db.auth.getUser();
     if (!user) return NextResponse.json({ error: "Sign in required." }, { status: 401 });
+    if (["review_template_lines", "delete_template_lines", "publish_unreviewed_template"].includes(command.action)) {
+      const { data, error } = await db.rpc("workspace_template_bulk", command);
+      if (error?.code === "PGRST202") return NextResponse.json({ error: "Apply the template bulk actions migration in Supabase first." }, { status: 503 });
+      if (error) return NextResponse.json({ error: error.message }, { status: 400 });
+      return NextResponse.json(command.action === "publish_unreviewed_template" ? await loadWorkspace({ db, user }) : data, {
+        headers: { "Cache-Control": "no-store" },
+      });
+    }
     if (command.action === "delete_template" || (command.action === "save_template_item" && "share_price" in command.payload && command.payload.share_price)) {
       const { error } = await db.from("template_sell_prices").select("item_key").limit(0);
       if (error?.code === "PGRST205" || error?.code === "42P01") {

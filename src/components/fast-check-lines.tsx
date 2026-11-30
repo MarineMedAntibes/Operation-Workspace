@@ -118,7 +118,14 @@ export default function FastCheckLines(props:Props){
   if(!window.confirm(exclude
     ? `Mark ${pending.length} selected items as not applicable to this check? They will remain in the check history.`
     : `Confirm that you checked the stock and expiry details for ${pending.length} selected items? Items with no stock entered will count as having zero stock.`))return;
-  await bulk.apply(pending,item=>props.command("mark_assessed",{item_id:item.id,state:exclude?"not_applicable":"reviewed"}));
+  await bulk.apply(pending,async items=>{
+   const saved: string[]=[];
+   for(const item of items){
+    if(!await props.command("mark_assessed",{item_id:item.id,state:exclude?"not_applicable":"reviewed"}))break;
+    saved.push(item.id);
+   }
+   return saved;
+  });
  }
  function go(item:CheckItem|undefined){
   if(!item)return;

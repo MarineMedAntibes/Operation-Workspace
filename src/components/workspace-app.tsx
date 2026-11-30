@@ -110,7 +110,12 @@ export default function WorkspaceApp({ initial, demo }: { initial: Workspace; de
         const response = await fetch("/api/workspace", { method: "POST", headers: { "Content-Type": "application/json", ...(action === "save_line_slots" ? {"X-Workspace-Partial":"line"} : {}) }, body: JSON.stringify({ action, payload }) });
         const result = await response.json();
         if (!response.ok) throw new Error(result.error ?? "Unable to save.");
-        next = result.partial === "line" ? { ...current, check_items: current.check_items.map(item => item.id === result.item.id ? result.item : item), batches: [...current.batches.filter(batch => batch.check_item_id !== result.item.id), ...result.batches] } : result;
+        if (result.partial === "line") {
+          next = { ...current, check_items: current.check_items.map(item => item.id === result.item.id ? result.item : item), batches: [...current.batches.filter(batch => batch.check_item_id !== result.item.id), ...result.batches] };
+        } else if (result.partial === "template_lines") {
+          const changed = new Set<string>(result.ids);
+          next = { ...current, template_items: [...current.template_items.filter(item => !changed.has(item.id)), ...result.items] };
+        } else next = result;
       }
       latestCommandData.current = next;
       setData(next); setModal(null); setNotice("Changes saved.");

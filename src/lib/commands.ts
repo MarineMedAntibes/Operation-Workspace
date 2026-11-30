@@ -4,10 +4,14 @@ import { addMonths, keepExisting, quantities, requiredPacks, validSupplyExpiry }
 import { workflowSchemas, applySlotCommand } from "./check-workflow";
 import { catalogueCodeKey, catalogueItemId, demoCatalogueItemId } from "./catalogue";
 import { calculateFinance } from "./finance";
-import { isTemplateLineReviewed, templateMaximumPacks, templatePriceKey } from "./template-review";
+import { isTemplateLineReviewed, templateLineIssues, templateMaximumPacks, templatePriceKey } from "./template-review";
 
 const text = z.string().trim().min(1).max(500);
 const optional = z.string().trim().max(4000).default("");
+const templateLineSelection = z.object({
+  template_id: text,
+  lines: z.array(z.object({ id: z.uuid(), revision: z.uuid().optional() })).min(1).max(1000),
+});
 const contact = { name: text, email: z.union([z.email(), z.literal("")]).default(""), phone: optional, notes: optional };
 const client = z.object({ ...contact, billing_address: optional });
 const vessel = z.object({
@@ -31,6 +35,9 @@ export const schemas = {
   delete_template: z.object({ template_id: text }),
   delete_template_item: z.object({ template_id: text, item_id: text, expected_revision: z.uuid().optional() }),
   publish_template: z.object({ template_id: text }),
+  publish_unreviewed_template: z.object({ template_id: text, confirm_unreviewed: z.literal(true) }),
+  review_template_lines: templateLineSelection,
+  delete_template_lines: templateLineSelection,
   retire_template: z.object({ template_id: text }),
   set_kill_line: z.object({ item_id: text, kill_line: z.boolean() }),
   create_client: client,
@@ -161,13 +168,30 @@ export function applyDemoCommand(original: Workspace, input: unknown): Workspace
       if (price) applyParentPrice(copy, price.unit_price);
       data.template_items.push({ ...copy, id: crypto.randomUUID(), template_id: id });
     }
-  } else if (["save_template_item", "delete_template_item", "delete_template", "publish_template", "retire_template"].includes(action)) {
+  } else if (action === "review_template_lines" || action === "delete_template_lines") {
+    const { template_id, lines } = templateLineSelection.parse(payload);
+    if (!isEditableTemplate(data, template_id) || data.kit_templates.find(t => t.id === template_id)?.edit_locked) {
+      throw new Error("Only unlocked, unused drafts can be changed.");
+    }
+    const ids = new Set(lines.map(line => line.id));
+    const selected = data.template_items.filter(line => line.template_id === template_id &&
+      lines.some(row => row.id === line.id && row.revision === line.edit_revision));
+    if (selected.length !== lines.length) throw new Error("A selected line changed. Refresh Templates before trying again.");
+    if (action === "delete_template_lines") data.template_items = data.template_items.filter(line => !ids.has(line.id));
+    else {
+      if (selected.some(line => templateLineIssues(line).length)) throw new Error("Fix missing prices or invalid quantities before confirming review.");
+      for (const line of selected) {
+        line.attributes.price_quantity_reviewed = true;
+        line.edit_revision = crypto.randomUUID();
+      }
+    }
+  } else if (["save_template_item", "delete_template_item", "delete_template", "publish_template", "publish_unreviewed_template", "retire_template"].includes(action)) {
     const template = data.kit_templates.find((t) => t.id === p.template_id);
     if (!template) throw new Error("Template not found.");
-    if (action === "publish_template") {
+    if (action === "publish_template" || action === "publish_unreviewed_template") {
       if (!data.template_items.some((i) => i.template_id === template.id)) throw new Error("Template has no items.");
-      if (data.template_items.some((i) => i.template_id === template.id && i.attributes.price_missing === true)) throw new Error("Review missing sell prices before publishing.");
-      if (data.template_items.some((i) => i.template_id === template.id && !isTemplateLineReviewed(i))) throw new Error("Review prices and quantities on every line before publishing.");
+      if (action === "publish_unreviewed_template" && (!isEditableTemplate(data, template.id) || template.edit_locked)) throw new Error("Only unlocked, unused drafts can be changed.");
+      if (action === "publish_template" && data.template_items.some((i) => i.template_id === template.id && !isTemplateLineReviewed(i))) throw new Error("Review prices and quantities on every line before publishing.");
       for (const t of data.kit_templates) if (t.framework === template.framework && t.category === template.category) { if (t.published) t.ever_published = true; t.published = false; }
       template.published = true; template.ever_published = true;
     } else if (action === "retire_template") { if (template.published) template.ever_published = true; template.published = false; }

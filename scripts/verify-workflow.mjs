@@ -101,11 +101,14 @@ try{
  await templateRows.first().getByRole("checkbox").check();
  await page.getByRole("button",{name:"Delete selected",exact:true}).click();
  await expect(templateRows).toHaveCount(2);
- await page.getByRole("button",{name:"Select all matching lines"}).click();
+ await templateRows.first().getByRole("checkbox").check();
  await page.getByRole("button",{name:"Mark selected reviewed"}).click();
- await expect(page.getByText("2 of 2 lines reviewed")).toBeVisible();
+ await expect(page.getByText("1 of 2 lines reviewed")).toBeVisible();
+ let publishWarning="";
+ page.once("dialog",dialog=>{publishWarning=dialog.message();});
  await page.getByRole("button",{name:"Publish version",exact:true}).click();
  await expect(page.getByRole("button",{name:"Clone for review"})).toBeVisible();
+ expect(publishWarning).toContain("1 line still needing review");
  assertNoErrors();console.log(JSON.stringify({result:"passed",check_lines:count,reconciliation:"confirmed only",quote_revision:"preserved",invoice_tracker:"paid",bulk_template:"reviewed, deleted and published",screenshots:[".qa/arrival-desktop.png",".qa/arrival-mobile.png"]}));
 }catch(error){await page.screenshot({path:".qa/workflow-failure.png",fullPage:true});throw error;}finally{await browser.close();}
 function assertNoErrors(){if(errors.length)throw new Error(errors.join("\n"));}

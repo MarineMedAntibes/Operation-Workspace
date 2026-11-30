@@ -84,15 +84,21 @@ export default function TemplatesPage({ data, demo, busy: commandBusy, dirty, on
       ? `Delete ${pending.length} selected lines from this draft?`
       : `Confirm the sell price, pack breakdown and crew quantities for ${pending.length} selected lines?`)) return;
     setEditing(null);
-    await bulk.apply(pending, line => command(remove ? "delete_template_item" : "save_template_item", {
-      template_id: template.id, item_id: line.id, expected_revision: line.edit_revision,
-      ...(remove ? {} : {
-        source_code: line.source_code, description: line.description, location: line.location,
-        pack_description: line.pack_description, baseline_packs: line.baseline_packs,
-        scaling: line.scaling, unit_price: line.unit_price,
-        attributes: { ...line.attributes, price_quantity_reviewed: true },
-      }),
-    }));
+    await bulk.apply(pending, async rows => await command(remove ? "delete_template_lines" : "review_template_lines", {
+      template_id: template.id,
+      lines: rows.map(line => ({ id: line.id, revision: line.edit_revision })),
+    }) ? rows.map(line => line.id) : []);
+  }
+  function publishDraft() {
+    if (!template || !canLeave()) return;
+    const replacement = "This version will be frozen and replace the currently published version for this kit family.";
+    if (remaining.length) {
+      if (window.confirm(`Publish with ${remaining.length} ${remaining.length === 1 ? "line" : "lines"} still needing review? Prices or quantities may be incomplete or inaccurate. ${replacement}`)) {
+        void command("publish_unreviewed_template", { template_id: template.id, confirm_unreviewed: true });
+      }
+    } else if (window.confirm(`Publish this version? ${replacement}`)) {
+      void command("publish_template", { template_id: template.id });
+    }
   }
   const baseline = editing === "new" ? "1" : editing?.attributes.requirement_unknown ? "" : String(editing?.baseline_packs ?? "");
   const currentPreview = preview && preview.line === editing ? preview : { quantity: baseline, maximum: editing && editing !== "new" ? String(templateMaximumPacks(editing.attributes) ?? "") : "", scaling: editing && editing !== "new" ? editing.scaling : "fixed" as const };
@@ -228,7 +234,7 @@ export default function TemplatesPage({ data, demo, busy: commandBusy, dirty, on
             await command("delete_template", { template_id: template.id })) {
             setSelected(""); setEditing(null);
           }
-        }}>Delete draft</button>}<button className="primary" disabled={busy || !lines.length || remaining.length > 0} onClick={() => { if (canLeave() && window.confirm("Publish this version? It will be frozen and replace the currently published version for this kit family.")) void command("publish_template", { template_id: template.id }); }}>Publish version</button></>}{frozen && <button className="primary" disabled={busy} onClick={() => { setEditing(null); setManage(null); setCreating(true); }}>Clone for review</button>}{template.published && <button className="secondary" disabled={busy} onClick={() => { if (window.confirm("Retire this version from new checks? Existing checks are preserved.")) void command("retire_template", { template_id: template.id }).then(ok => { if (ok) { setSelected(""); setEditing(null); } }); }}>Retire version</button>}</div></div>
+        }}>Delete draft</button>}<button className="primary" disabled={busy || !lines.length} onClick={publishDraft}>Publish version</button></>}{frozen && <button className="primary" disabled={busy} onClick={() => { setEditing(null); setManage(null); setCreating(true); }}>Clone for review</button>}{template.published && <button className="secondary" disabled={busy} onClick={() => { if (window.confirm("Retire this version from new checks? Existing checks are preserved.")) void command("retire_template", { template_id: template.id }).then(ok => { if (ok) { setSelected(""); setEditing(null); } }); }}>Retire version</button>}</div></div>
         {manage && <form key={manage} className="template-form" onSubmit={event => {
           event.preventDefault();
           void saveManagement(event.currentTarget);
@@ -247,7 +253,7 @@ export default function TemplatesPage({ data, demo, busy: commandBusy, dirty, on
           <div>
             <strong>{frozen ? "Version history" : locked ? "Editing locked" : `${lines.length - remaining.length} of ${lines.length} lines reviewed`}</strong>
             {!locked && <progress aria-label="Template review progress" value={lines.length - remaining.length} max={lines.length || 1} />}
-            <p>{frozen ? "Create a draft to edit this version for future checks." : locked ? "Unlock this draft to resume editing." : "Edit and save each line as you go. Finish reviewing all lines before publishing."}</p>
+            <p>{frozen ? "Create a draft to edit this version for future checks." : locked ? "Unlock this draft to resume editing." : "Edit and save each line as you go. Review remaining lines or confirm the warning to publish early."}</p>
           </div>
           {!locked && <button className="primary" disabled={busy || !remaining.length} onClick={() => openLine(remaining[0])}>Review next line</button>}
         </div>

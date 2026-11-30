@@ -16,16 +16,13 @@ export function useBulkLineSelection() {
     setMessage("");
   }
 
-  async function apply<T extends { id: string }>(rows: T[], save: (row: T) => Promise<boolean | undefined>) {
+  async function apply<T extends { id: string }>(rows: T[], save: (rows: T[]) => Promise<string[]>) {
     if (running || !rows.length) return;
     setRunning(true);
     setMessage("");
-    const completed: string[] = [];
+    let completed: string[] = [];
     try {
-      for (const row of rows) {
-        if (!await save(row)) break;
-        completed.push(row.id);
-      }
+      completed = await save(rows);
     } finally {
       setIds(previous => previous.filter(id => !completed.includes(id)));
       setMessage(`Saved ${completed.length} of ${rows.length} selected lines.${completed.length < rows.length ? " Remaining lines are still selected." : ""}`);
