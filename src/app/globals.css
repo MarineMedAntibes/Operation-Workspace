@@ -96,3 +96,34 @@ dialog .draft-controls { padding: 14px 25px 0; }
 .guided-navigation span { margin-inline-end: auto; }
 .guided-save-hint { color: var(--muted); margin-bottom: 12px; }
 @media (max-width: 700px) { .guided-check .guided-jump { grid-template-columns: 1fr; } }
+
+.bulk-line-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem .75rem;
+  margin-block: .75rem;
+}
+.panel > .bulk-line-actions { margin-inline: 24px; }
+.template-item-row input[type="checkbox"],
+.bulk-item-list input[type="checkbox"] {
+  width: 17px;
+  height: 17px;
+  vertical-align: middle;
+  accent-color: var(--green);
+}
+.bulk-item-list > summary { cursor: pointer; }
+.bulk-item-list ul {
+  list-style: none;
+  margin: .5rem 0 0;
+  padding: 0;
+  max-height: 18rem;
+  overflow-y: auto;
+}
+.bulk-item-list li label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem;
+  padding: .4rem;
+}

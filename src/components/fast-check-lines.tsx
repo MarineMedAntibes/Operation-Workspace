@@ -7,6 +7,7 @@ import { checkItemsInWorkbookOrder } from "@/lib/workbook-order";
 import { quantities, keepExisting, validSupplyExpiry } from "@/lib/rules";
 import { DraftActions, useDraftHistory } from "./draft-history";
 import { bagColour } from "@/lib/bag-colour";
+import { useBulkLineSelection } from "./bulk-line-selection";
 
 type Props={data:Workspace;check:KitCheck;phase:"arrival"|"supply";busy:boolean;command:(action:Action,payload:Record<string,unknown>)=>Promise<boolean|undefined>;edit:(item:CheckItem)=>void;serverError?:string};
 type Draft={quantity:string;expiry:string;no_expiry:boolean};
@@ -85,6 +86,7 @@ export default function FastCheckLines(props:Props){
  const [selected,setSelected]=useState("");
  const [search,setSearch]=useState("");
  const [dirty,setDirty]=useState(false);
+ const bulk=useBulkLineSelection();
  const lines=checkItemsInWorkbookOrder(props.data,props.check.id);
  const templates=new Map(props.data.template_items.map(item=>[item.id,item]));
  const groupNames=["Medication","Equipment","Unclassified"] as const;
@@ -106,7 +108,18 @@ export default function FastCheckLines(props:Props){
  const complete=order.filter(isComplete).length;
  const options=order.filter(item=>[item.description,item.attributes?.item_id,item.source_code,item.location].join(" ").toLowerCase().includes(search.trim().toLowerCase()));
  const jumpOptions=options.some(item=>item.id===current?.id)||!current?options:[current,...options];
- const navigationLocked=props.busy||dirty;
+ const navigationLocked=props.busy||dirty||bulk.running;
+ const canBulkEdit=props.phase==="arrival"&&props.check.status==="assessing";
+ const selectedItems=order.filter(item=>bulk.ids.includes(item.id));
+ async function changeSelectedItems(exclude:boolean){
+  if(!canBulkEdit||navigationLocked)return;
+  const pending=selectedItems.filter(item=>exclude ? item.assessment_state!=="not_applicable" : item.assessment_state==="unreviewed");
+  if(!pending.length)return;
+  if(!window.confirm(exclude
+    ? `Mark ${pending.length} selected items as not applicable to this check? They will remain in the check history.`
+    : `Confirm that you checked the stock and expiry details for ${pending.length} selected items? Items with no stock entered will count as having zero stock.`))return;
+  await bulk.apply(pending,item=>props.command("mark_assessed",{item_id:item.id,state:exclude?"not_applicable":"reviewed"}));
+ }
  function go(item:CheckItem|undefined){
   if(!item)return;
   setSelected(item.id);
@@ -138,9 +151,26 @@ export default function FastCheckLines(props:Props){
     </select></label>
    </div>
    {search&&!options.length&&<p role="status">No matching items.</p>}
+   {canBulkEdit&&<details className="bulk-item-list">
+    <summary>Select multiple items ({selectedItems.length} selected)</summary>
+    <div className="bulk-line-actions">
+     <button className="secondary" disabled={navigationLocked||!options.length} onClick={()=>bulk.setIds(ids=>[...new Set([...ids,...options.map(item=>item.id)])])}>Select all matching items</button>
+     <button className="secondary" disabled={navigationLocked||!selectedItems.length} onClick={bulk.clear}>Clear selection</button>
+     <button className="secondary" disabled={navigationLocked||!selectedItems.some(item=>item.assessment_state==="unreviewed")} onClick={()=>void changeSelectedItems(false)}>Mark selected reviewed</button>
+     <button className="secondary" disabled={navigationLocked||!selectedItems.some(item=>item.assessment_state!=="not_applicable")} onClick={()=>void changeSelectedItems(true)}>Mark selected not applicable</button>
+     <span role="status">{bulk.running?"Saving selected items…":bulk.message}</span>
+    </div>
+    <ul>{options.map(item=><li key={item.id}>
+     <label><input type="checkbox" disabled={navigationLocked} checked={bulk.ids.includes(item.id)} onChange={()=>bulk.toggle(item.id)}/>
+      <span className="item-code">{String(item.attributes?.item_id||item.source_code)}</span>
+      <span>{item.description}</span>
+      <small>{item.assessment_state==="not_applicable"?"Not applicable":isComplete(item)?"Reviewed":"Needs review"}</small>
+     </label>
+    </li>)}</ul>
+   </details>}
   </div>
   {current&&<>
-   <Line key={current.id} {...props} item={current} onDirtyChange={setDirty} onAdvance={()=>go(order[index+1])}/>
+   <Line key={current.id} {...props} busy={props.busy||bulk.running} item={current} onDirtyChange={setDirty} onAdvance={()=>go(order[index+1])}/>
    <div className="guided-navigation" aria-label="Item navigation">
     <button className="secondary" disabled={navigationLocked||index<=0} onClick={()=>go(order[index-1])}>Previous</button>
     <span>Item {index+1} of {order.length}</span>

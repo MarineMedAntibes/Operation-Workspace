@@ -8,6 +8,7 @@ import { requiredPacks } from "@/lib/rules";
 import { isTemplateLineReviewed, templateCrewBands, templateLineIssues, templateMaximumPacks, templatePriceKey } from "@/lib/template-review";
 import { bagColour } from "@/lib/bag-colour";
 import DraftForm from "./draft-form";
+import { useBulkLineSelection } from "./bulk-line-selection";
 import { inWorkbookOrder, workbookPosition } from "@/lib/workbook-order";
 
 const packPrice = new Intl.NumberFormat("en-IE", { style: "currency", currency: "EUR", maximumFractionDigits: 4 });
@@ -18,7 +19,9 @@ function templateLabel(template: Template) {
 }
 
 type Props = { data: Workspace; demo?: boolean; busy: boolean; dirty: boolean; onDirtyChange: (dirty: boolean) => void; serverError?: string; command: (action: Action, payload: Record<string, unknown>) => Promise<boolean | undefined> };
-export default function TemplatesPage({ data, demo, busy, dirty, onDirtyChange, serverError, command }: Props) {
+export default function TemplatesPage({ data, demo, busy: commandBusy, dirty, onDirtyChange, serverError, command }: Props) {
+  const bulk = useBulkLineSelection();
+  const busy = commandBusy || bulk.running;
   const [selected, setSelected] = useState("");
   const [search, setSearch] = useState("");
   const [showRetired, setShowRetired] = useState(false);
@@ -70,6 +73,27 @@ export default function TemplatesPage({ data, demo, busy, dirty, onDirtyChange, 
     });
   }
   const remaining = lines.filter(line => !isTemplateLineReviewed(line));
+  const matchingIds = [...groups.values()].flat().map(({ line }) => line.id);
+  const selectedLines = lines.filter(line => bulk.ids.includes(line.id));
+  useEffect(() => { bulk.clear(); }, [selected]);
+  async function changeSelectedLines(remove: boolean) {
+    if (!template || locked || busy || dirty || !selectedLines.length) return;
+    const pending = remove ? selectedLines : selectedLines.filter(line => !isTemplateLineReviewed(line) && !templateLineIssues(line).length);
+    if (!pending.length) return;
+    if (!window.confirm(remove
+      ? `Delete ${pending.length} selected lines from this draft?`
+      : `Confirm the sell price, pack breakdown and crew quantities for ${pending.length} selected lines?`)) return;
+    setEditing(null);
+    await bulk.apply(pending, line => command(remove ? "delete_template_item" : "save_template_item", {
+      template_id: template.id, item_id: line.id, expected_revision: line.edit_revision,
+      ...(remove ? {} : {
+        source_code: line.source_code, description: line.description, location: line.location,
+        pack_description: line.pack_description, baseline_packs: line.baseline_packs,
+        scaling: line.scaling, unit_price: line.unit_price,
+        attributes: { ...line.attributes, price_quantity_reviewed: true },
+      }),
+    }));
+  }
   const baseline = editing === "new" ? "1" : editing?.attributes.requirement_unknown ? "" : String(editing?.baseline_packs ?? "");
   const currentPreview = preview && preview.line === editing ? preview : { quantity: baseline, maximum: editing && editing !== "new" ? String(templateMaximumPacks(editing.attributes) ?? "") : "", scaling: editing && editing !== "new" ? editing.scaling : "fixed" as const };
   const sharedPricingReady = demo || data.template_sell_prices !== undefined;
@@ -281,6 +305,15 @@ export default function TemplatesPage({ data, demo, busy, dirty, onDirtyChange, 
             <button className="secondary" disabled={!groups.size || [...groups.keys()].every(bag => collapsedBags.has(bag))} onClick={() => setCollapsedBags(new Set(groups.keys()))}>Collapse all bags</button>
           </div>
         </div>
+        {!locked && <div className="bulk-line-actions">
+          <button className="secondary" disabled={busy || !matchingIds.length} onClick={() => bulk.setIds(ids => [...new Set([...ids, ...matchingIds])])}>Select all matching lines</button>
+          <span>{selectedLines.length} selected</span>
+          <button className="secondary" disabled={busy || !selectedLines.length} onClick={bulk.clear}>Clear selection</button>
+          <button className="secondary" disabled={busy || dirty || !selectedLines.some(line => !isTemplateLineReviewed(line) && !templateLineIssues(line).length)} onClick={() => void changeSelectedLines(false)}>Mark selected reviewed</button>
+          <button className="secondary" disabled={busy || dirty || !selectedLines.length} onClick={() => void changeSelectedLines(true)}>Delete selected</button>
+          {selectedLines.some(line => templateLineIssues(line).length > 0) && <small>Fix missing prices or invalid quantities before marking those lines reviewed.</small>}
+          <span role="status">{bulk.running ? "Saving selected lines…" : bulk.message}</span>
+        </div>}
         <div className="table-wrap"><table className="template-lines-table">
           <thead><tr><th>Item</th><th>Item ID</th><th>Pack breakdown</th><th>10 crew</th><th>20 crew</th><th>Sell / pack</th><th>Review</th><th>Actions</th></tr></thead>
           {[...groups.entries()].map(([bag, group]) => {
@@ -300,7 +333,7 @@ export default function TemplatesPage({ data, demo, busy, dirty, onDirtyChange, 
                 const maximum = templateMaximumPacks(i.attributes);
                 const packs = (band: number) => i.attributes.requirement_unknown ? "—" : requiredPacks(Number(i.baseline_packs), i.scaling, band, maximum);
                 return <tr key={i.id} className="template-item-row">
-                  <td data-label="Item"><strong>{i.description}</strong><small>
+                  <td data-label="Item">{!locked && <input type="checkbox" aria-label={`Select ${i.description}`} disabled={busy} checked={bulk.ids.includes(i.id)} onChange={() => bulk.toggle(i.id)} />} <strong>{i.description}</strong><small>
                     {typeof i.attributes.bag_colour === "string" && <span className="bag-colour-swatch" style={{ backgroundColor: bagColour(i) }} aria-label="Custom bag colour" />}
                     Position {position}
                   </small><small>{String(i.attributes.statutory_section ?? "")}</small></td>

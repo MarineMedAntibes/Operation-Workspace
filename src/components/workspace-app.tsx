@@ -61,6 +61,8 @@ function ImportReview({ check, busy, onReview }: { check: KitCheck; busy: boolea
 export default function WorkspaceApp({ initial, demo }: { initial: Workspace; demo: boolean }) {
   const router = useRouter();
   const [data, setData] = useState(initial);
+  const latestCommandData = useRef(data);
+  useEffect(() => { latestCommandData.current = data; }, [data]);
   useEffect(() => { if (!demo) setData(initial); }, [demo, initial]);
   const [page, setPage] = useState<Page>("Overview");
   const [selected, setSelected] = useState<string | null>(null);
@@ -100,15 +102,17 @@ export default function WorkspaceApp({ initial, demo }: { initial: Workspace; de
     setBusy(true); setError(""); setNotice("");
     try {
       let next: Workspace;
+      const current = latestCommandData.current;
       if (demo) {
-        next = applyDemoCommand(data, { action, payload });
+        next = applyDemoCommand(current, { action, payload });
         sessionStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify(next));
       } else {
         const response = await fetch("/api/workspace", { method: "POST", headers: { "Content-Type": "application/json", ...(action === "save_line_slots" ? {"X-Workspace-Partial":"line"} : {}) }, body: JSON.stringify({ action, payload }) });
         const result = await response.json();
         if (!response.ok) throw new Error(result.error ?? "Unable to save.");
-        next = result.partial === "line" ? { ...data, check_items: data.check_items.map(item => item.id === result.item.id ? result.item : item), batches: [...data.batches.filter(batch => batch.check_item_id !== result.item.id), ...result.batches] } : result;
+        next = result.partial === "line" ? { ...current, check_items: current.check_items.map(item => item.id === result.item.id ? result.item : item), batches: [...current.batches.filter(batch => batch.check_item_id !== result.item.id), ...result.batches] } : result;
       }
+      latestCommandData.current = next;
       setData(next); setModal(null); setNotice("Changes saved.");
       if (action === "update_vessel" && modal?.resumeCheck) openKitCheck(next, modal.resumeCheck);
       if (action === "create_check") {

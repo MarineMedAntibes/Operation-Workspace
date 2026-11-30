@@ -62,6 +62,11 @@ try{
  await expect(firstPacks).toHaveValue(startingPacks);
  await stockDraft.getByRole("button",{name:"Redo",exact:true}).click();
  await expect(firstPacks).toHaveValue(editedPacks);
+ await stockDraft.getByRole("button",{name:"Undo",exact:true}).click();
+ await page.getByText(/Select multiple items/).click();
+ await page.getByRole("button",{name:"Select all matching items"}).click();
+ await page.getByRole("button",{name:"Mark selected reviewed"}).click();
+ await expect(page.getByText(`Saved ${count} of ${count} selected lines.`)).toBeVisible();
  for(let n=0;n<count;n++){
   await jump.selectOption(ids[n]);const card=cards.first();
   for(const packs of await card.locator('input[type="number"]').all())await packs.fill("0");
@@ -85,6 +90,22 @@ try{
  await page.getByLabel("Invoice sent",{exact:true}).fill("2026-11-20");await page.getByLabel("Invoice paid",{exact:true}).fill("2026-11-20");await page.getByRole("button",{name:"Save tracker"}).click();await expect(page.getByText(new RegExp(number+" · paid"))).toBeVisible();
  await page.getByRole("tab",{name:"Quote",exact:true}).click();await expect(page.getByText(/Previous revisions \(1\)/)).toBeVisible();
  await page.setViewportSize({width:390,height:844});await page.getByRole("tab",{name:"Arrival check",exact:true}).click();await page.screenshot({path:".qa/arrival-mobile.png",fullPage:true});
- assertNoErrors();console.log(JSON.stringify({result:"passed",check_lines:count,reconciliation:"confirmed only",quote_revision:"preserved",invoice_tracker:"paid",screenshots:[".qa/arrival-desktop.png",".qa/arrival-mobile.png"]}));
+ await page.setViewportSize({width:1440,height:1000});
+ await page.getByRole("button",{name:"Templates",exact:true}).click();
+ await page.getByRole("combobox",{name:"Template version"}).selectOption("template-demo");
+ await page.getByRole("button",{name:"Clone for review"}).click();
+ await page.getByLabel(/New version identifier/).fill("QA bulk review");
+ await page.getByRole("button",{name:"Create draft"}).click();
+ const templateRows=page.locator(".template-item-row");
+ await expect(templateRows).toHaveCount(3);
+ await templateRows.first().getByRole("checkbox").check();
+ await page.getByRole("button",{name:"Delete selected",exact:true}).click();
+ await expect(templateRows).toHaveCount(2);
+ await page.getByRole("button",{name:"Select all matching lines"}).click();
+ await page.getByRole("button",{name:"Mark selected reviewed"}).click();
+ await expect(page.getByText("2 of 2 lines reviewed")).toBeVisible();
+ await page.getByRole("button",{name:"Publish version",exact:true}).click();
+ await expect(page.getByRole("button",{name:"Clone for review"})).toBeVisible();
+ assertNoErrors();console.log(JSON.stringify({result:"passed",check_lines:count,reconciliation:"confirmed only",quote_revision:"preserved",invoice_tracker:"paid",bulk_template:"reviewed, deleted and published",screenshots:[".qa/arrival-desktop.png",".qa/arrival-mobile.png"]}));
 }catch(error){await page.screenshot({path:".qa/workflow-failure.png",fullPage:true});throw error;}finally{await browser.close();}
 function assertNoErrors(){if(errors.length)throw new Error(errors.join("\n"));}
