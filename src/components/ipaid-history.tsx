@@ -3,10 +3,11 @@
 import { useEffect, useState } from "react";
 import type { Client } from "@/lib/types";
 import { prepareIpaidWorkbook, type IpaidClient, type IpaidDocument } from "@/lib/ipaid-import";
+import { parseIpaidActivity } from "@/lib/ipaid-activity";
 import { readXlsxSheets } from "@/lib/reconciliation";
 
 type Batch = { id: string; filename: string; expected_clients: number; expected_documents: number };
-type ClientRow = IpaidClient & { client_id: string | null };
+type ClientRow = IpaidClient & { client_id: string | null; activity_tag?: string; paid_invoices_2025?: number; paid_invoices_2026?: number; last_paid_invoice?: string };
 type HistoryResponse = { batches: Batch[]; batch?: string; rows: (ClientRow | IpaidDocument)[]; count: number; pageSize: number };
 type Preview = ReturnType<typeof prepareIpaidWorkbook> & { id: string; filename: string };
 type ImportProgress = { done: number; total: number };
@@ -17,6 +18,7 @@ async function requestHistory(action: string, payload: Record<string, unknown>) 
   });
   const result = await response.json();
   if (!response.ok) throw new Error(result.error ?? "Unable to save iPaidThat history.");
+  return result;
 }
 
 const formats = [
@@ -34,6 +36,8 @@ export default function IpaidHistory({ clients, demo, onDirectoryChanged }: {
   const [query, setQuery] = useState("");
   const [source, setSource] = useState("");
   const [kind, setKind] = useState("");
+  const [activity, setActivity] = useState("");
+  const [activityRows, setActivityRows] = useState<ReturnType<typeof parseIpaidActivity> | null>(null);
   const [review, setReview] = useState(false);
   const [overdue, setOverdue] = useState(false);
   const [refresh, setRefresh] = useState(0);
@@ -51,7 +55,7 @@ export default function IpaidHistory({ clients, demo, onDirectoryChanged }: {
   useEffect(() => {
     if (demo) return;
     const controller = new AbortController();
-    const params = new URLSearchParams({ view, batch, page: String(page), search: query, source, kind, review: String(review), overdue: String(overdue) });
+    const params = new URLSearchParams({ view, batch, page: String(page), search: query, source, kind, activity, review: String(review), overdue: String(overdue) });
     setLoading(true);
     setReadError("");
     void fetch(`/api/ipaid-history?${params}`, { signal: controller.signal }).then(async response => {
@@ -61,7 +65,7 @@ export default function IpaidHistory({ clients, demo, onDirectoryChanged }: {
     }).catch(err => { if (!controller.signal.aborted) setReadError(String(err.message ?? err)); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [batch, demo, kind, overdue, page, query, refresh, review, source, view]);
+  }, [activity, batch, demo, kind, overdue, page, query, refresh, review, source, view]);
 
   function openView(next: typeof view, clientSource = "") {
     setView(next); setSource(clientSource); setPage(0); setSearch(""); setQuery(""); setLinkSource("");
@@ -118,6 +122,18 @@ export default function IpaidHistory({ clients, demo, onDirectoryChanged }: {
     finally { setBusy(false); }
   }
 
+  async function saveActivity() {
+    if (!result.batch || !activityRows || busy) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const saved = await requestHistory("activity", { batch_id: result.batch, rows: activityRows });
+      setActivityRows(null); setRefresh(n => n + 1); onDirectoryChanged();
+      setNotice(`Saved activity groups for ${Number(saved.count).toLocaleString()} contacts.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to save activity groups.");
+    } finally { setBusy(false); }
+  }
+
   if (demo) return <div className="info">Workbook import is available in the signed-in staff workspace.</div>;
 
   return <section className="panel">
@@ -134,6 +150,25 @@ export default function IpaidHistory({ clients, demo, onDirectoryChanged }: {
       </div>}
       {progress && <p role="status">{progress.done.toLocaleString()} of {progress.total.toLocaleString()} rows received. {busy ? "Saving archive…" : "Ready to retry."}</p>}
     </section>
+    {result.batch && <section className="ipaid-import" aria-label="Import activity tags">
+      <h2>Import client activity tags</h2>
+      <p>Choose the activity CSV for the selected masterfile. This classifies payment history separately from the active kit-check season.</p>
+      <label>Choose activity CSV<input type="file" accept=".csv,text/csv" disabled={busy} onChange={async event => {
+        const file = event.currentTarget.files?.[0];
+        event.currentTarget.value = "";
+        if (!file) return;
+        setError(""); setActivityRows(null); setBusy(true);
+        try {
+          if (file.size > 2_000_000) throw new Error("Use an activity CSV smaller than 2 MB.");
+          setActivityRows(parseIpaidActivity(await file.text()));
+        } catch (err) { setError(err instanceof Error ? err.message : "Unable to read activity CSV."); }
+        finally { setBusy(false); }
+      }} /></label>
+      {activityRows && <div className="workflow-actions">
+        <span>{activityRows.filter(row => row.activity_tag === "Active").length} Active / {activityRows.filter(row => row.activity_tag === "Non-active").length} Non-active</span>
+        <button className="primary" disabled={busy || loading} onClick={() => void saveActivity()}>Save activity groups</button>
+      </div>}
+    </section>}
     {error && <p className="error" role="alert">{error}</p>}
     {readError && <p className="error" role="alert">{readError}</p>}
     {notice && <p className="notice" role="status">{notice}</p>}
@@ -143,13 +178,13 @@ export default function IpaidHistory({ clients, demo, onDirectoryChanged }: {
         <button className={view === "documents" ? "primary" : "secondary"} onClick={() => openView("documents")}>Document history</button>
       </nav>
       {!!result.batches.length && <label>Workbook <select value={result.batch ?? ""} onChange={event => {
-        setBatch(event.target.value); setSource(""); setPage(0); setLinkSource("");
+        setBatch(event.target.value); setActivityRows(null); setSource(""); setPage(0); setLinkSource("");
       }}>{result.batches.map(item => <option key={item.id} value={item.id}>{item.filename}</option>)}</select></label>}
     </div>
     <form className="toolbar" onSubmit={event => { event.preventDefault(); setQuery(search); setPage(0); setLinkSource(""); }}>
       <label className="search"><input value={search} onChange={event => setSearch(event.target.value)} placeholder="Search name, reference or label…" aria-label="Search archive" /></label>
       <button className="secondary">Search</button>
-      {view === "clients" ? <label className="checkbox-label"><input type="checkbox" checked={review} onChange={event => { setReview(event.target.checked); setPage(0); }} />Unlinked contacts only</label>
+      {view === "clients" ? <><label>Payment activity <select value={activity} onChange={event => { setActivity(event.target.value); setPage(0); }}><option value="">All groups</option><option>Active</option><option>Non-active</option></select></label><label className="checkbox-label"><input type="checkbox" checked={review} onChange={event => { setReview(event.target.checked); setPage(0); }} />Unlinked contacts only</label></>
         : <><label>Document type <select value={kind} onChange={event => { setKind(event.target.value); setOverdue(false); setPage(0); }}>
           {formats.map(([value,label]) => <option key={value} value={value}>{label}</option>)}
         </select></label><label className="checkbox-label"><input type="checkbox" checked={overdue} onChange={event => { setOverdue(event.target.checked); setKind(""); setPage(0); }} />Overdue invoices in export</label></>}
@@ -168,7 +203,7 @@ export default function IpaidHistory({ clients, demo, onDirectoryChanged }: {
           <td>{row.status ?? "—"}{row.overdue && <small>Overdue at export</small>}</td>
           <td>{row.total_inc_vat == null ? "—" : Number(row.total_inc_vat).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
         </tr> : <tr key={row.source_id}>
-          <td><strong>{row.name}</strong><small>{row.source_id}</small></td>
+          <td><strong>{row.name}</strong><small>{row.source_id}</small>{row.activity_tag && <><small>{row.activity_tag} by paid invoices</small><small>2025: {row.paid_invoices_2025} / 2026: {row.paid_invoices_2026}{row.last_paid_invoice && ` / Last paid invoice: ${row.last_paid_invoice}`}</small></>}</td>
           <td>{row.email ?? "—"}<small>{row.phone}</small><small>{row.address}</small>
             <details><summary>Source fields</summary><dl>{Object.entries(row.details).map(([label,value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl></details></td>
           <td>{row.client_id ? clients.find(client => client.id === row.client_id)?.name ?? "Linked workspace client" : "Needs review"}{!row.client_id && <small>{row.review_reason}</small>}</td>

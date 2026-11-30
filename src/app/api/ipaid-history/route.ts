@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
 
 const response = (data: unknown, status = 200) => NextResponse.json(data, { status, headers: { "Cache-Control": "private, no-store" } });
-const actions = new Set(["start", "clients", "documents", "finish", "link_client", "create_client"]);
+const actions = new Set(["start", "clients", "documents", "finish", "link_client", "create_client", "activity"]);
 const batchPattern = /^[0-9a-f]{64}$/;
 const pageSize = 25;
 
@@ -36,6 +36,8 @@ export async function GET(request: Request) {
     .select("*", { count: "exact" }).eq("batch_id", batch.id);
   if (search) query = query.ilike("search_text", `%${search}%`);
   if (isClients && params.get("review") === "true") query = query.is("client_id", null);
+  const activity = params.get("activity");
+  if (isClients && (activity === "Active" || activity === "Non-active")) query = query.eq("activity_tag", activity);
   if (!isClients && code) query = query.eq("source_id", code);
   if (!isClients && kind) query = query.eq("kind", kind);
   if (!isClients && params.get("overdue") === "true") query = query.eq("overdue", true).eq("kind", "Facture");
@@ -58,6 +60,12 @@ export async function POST(request: Request) {
   const { action, payload } = input ?? {};
   if (!actions.has(action) || !payload || !batchPattern.test(payload.batch_id ?? "")) {
     return response({ error: "Invalid import request." }, 400);
+  }
+  if (action === "activity") {
+    const { data, error } = await db.rpc("import_ipaid_activity", { batch_key: payload.batch_id, rows: payload.rows });
+    if (error) return response({ error: error.code === "PGRST202"
+      ? "Apply the iPaidThat activity tags migration before importing." : error.message }, 400);
+    return response({ count: data });
   }
   const { error } = await db.rpc("workspace_ipaid_import", { action, payload });
   if (error) return response({ error: error.code === "PGRST202"
