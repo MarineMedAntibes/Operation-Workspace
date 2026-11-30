@@ -58,3 +58,21 @@ dialog .draft-controls { padding: 14px 25px 0; }
 .ipaid-import .workflow-actions p { margin-top: 4px; }
 
 .bag-colour-swatch { display: inline-block; inline-size: 0.7rem; block-size: 0.7rem; margin-inline-end: 0.35rem; border: 1px solid #15263840; border-radius: 50%; }
+
+.template-lines-table th, .template-lines-table td { padding: 10px 12px; }
+.template-lines-table td:first-child { min-width: 0; }
+.template-lines-table .item-code { max-width: 100%; overflow-wrap: anywhere; }
+.template-lines-table .template-bag-row th { padding: 0; background: #edf3ef; }
+.template-bag-toggle { display: flex; gap: 8px; align-items: center; width: 100%; padding: 12px; border: 0; background: transparent; color: var(--ink); text-align: left; white-space: normal; }
+.template-bag-toggle:hover { background: #e1ece5; }
+.template-bag-toggle strong { font-size: 14px; min-width: 0; overflow-wrap: anywhere; }
+.template-bag-toggle .bag-colour-swatch { flex-shrink: 0; margin: 0; }
+.template-bag-toggle small { margin-inline-start: auto; white-space: nowrap; }
+@media (max-width: 760px) {
+  .template-lines-table, .template-lines-table tbody, .template-lines-table .template-bag-row, .template-lines-table .template-bag-row th { display: block; }
+  .template-lines-table thead { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
+  .template-lines-table .template-item-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 8px 12px; border-bottom: 1px solid var(--line); }
+  .template-lines-table .template-item-row td { padding: 6px; border: 0; overflow-wrap: anywhere; }
+  .template-lines-table .template-item-row td:first-child { grid-column: 1 / -1; }
+  .template-lines-table .template-item-row td:not(:first-child)::before { content: attr(data-label); display: block; color: var(--muted); font-size: 12px; }
+}

@@ -22,6 +22,7 @@ export default function TemplatesPage({ data, demo, busy, dirty, onDirtyChange, 
   const [search, setSearch] = useState("");
   const [showRetired, setShowRetired] = useState(false);
   const [nextReviewId, setNextReviewId] = useState<string>();
+  const [collapsedBags, setCollapsedBags] = useState(new Set<string>());
   const [needsReview, setNeedsReview] = useState(false);
   const [lastSaved, setLastSaved] = useState("");
   const [saveFailed, setSaveFailed] = useState(false);
@@ -39,7 +40,7 @@ export default function TemplatesPage({ data, demo, busy, dirty, onDirtyChange, 
   useEffect(() => {
     if (!pendingDraft) return;
     const created = data.kit_templates.find((t) => t.framework === pendingDraft.framework && t.category === pendingDraft.category && t.version === pendingDraft.version);
-    if (created) { setSelected(created.id); setPendingDraft(null); }
+    if (created) { setCollapsedBags(new Set()); setSelected(created.id); setPendingDraft(null); }
   }, [data.kit_templates, pendingDraft]);
   useEffect(() => {
     if (nextReviewId) {
@@ -52,6 +53,21 @@ export default function TemplatesPage({ data, demo, busy, dirty, onDirtyChange, 
   const locked = frozen || template?.edit_locked === true;
   const managementReady = demo || template?.edit_locked !== undefined;
   const lines = inWorkbookOrder(data.template_items.filter((i) => i.template_id === selected));
+  const groups = new Map<string, { line: TemplateItem; position: number }[]>();
+  for (const [index, line] of lines.entries()) {
+    const searchable = [line.description, line.attributes.item_id, line.source_code, line.location, line.pack_description].join(" ").toLowerCase();
+    if (!searchable.includes(search.trim().toLowerCase()) || (needsReview && isTemplateLineReviewed(line))) continue;
+    const group = groups.get(line.location) ?? [];
+    group.push({ line, position: index + 1 });
+    groups.set(line.location, group);
+  }
+  function toggleBag(bag: string) {
+    setCollapsedBags(previous => {
+      const next = new Set(previous);
+      if (!next.delete(bag)) next.add(bag);
+      return next;
+    });
+  }
   const remaining = lines.filter(line => !isTemplateLineReviewed(line));
   const baseline = editing === "new" ? "1" : editing?.attributes.requirement_unknown ? "" : String(editing?.baseline_packs ?? "");
   const currentPreview = preview && preview.line === editing ? preview : { quantity: baseline, maximum: editing && editing !== "new" ? String(templateMaximumPacks(editing.attributes) ?? "") : "", scaling: editing && editing !== "new" ? editing.scaling : "fixed" as const };
@@ -172,7 +188,7 @@ export default function TemplatesPage({ data, demo, busy, dirty, onDirtyChange, 
   const field = (name: string, label: string, value: unknown, type = "text", required = false) => <label key={name}>{label}<input name={name} type={type} defaultValue={String(value ?? "")} required={required} min={type === "number" ? 0 : undefined} step={type === "number" ? "any" : undefined} /></label>;
   return <>
     <section className="panel template-panel">
-      <div className="toolbar template-selection"><label>Template version<select aria-label="Template version" value={selected} onChange={(e) => { if (!canLeave()) return; setSelected(e.target.value); setManage(null); setEditing(null); setEditError(""); setSearch(""); setLastSaved(""); }}>{<option value="">Choose a template…</option>}{data.kit_templates.filter(t => showRetired || t.published || !t.ever_published || t.id === selected).sort((a, b) => a.name.localeCompare(b.name) || b.version.localeCompare(a.version)).map((t) => <option key={t.id} value={t.id}>{templateLabel(t)} · {t.published ? "Published" : t.ever_published ? "Retired" : t.edit_locked ? "Locked draft" : "Draft"}</option>)}</select></label><label className="checkbox-label"><input type="checkbox" checked={showRetired} onChange={e => setShowRetired(e.target.checked)} />Show retired versions</label><button className="primary" disabled={busy} onClick={() => { if (!canLeave()) return; setCreating(!creating); setManage(null); setEditing(null); }}>New template / version</button></div>
+      <div className="toolbar template-selection"><label>Template version<select aria-label="Template version" value={selected} onChange={(e) => { if (!canLeave()) return; setSelected(e.target.value); setCollapsedBags(new Set()); setManage(null); setEditing(null); setEditError(""); setSearch(""); setLastSaved(""); }}>{<option value="">Choose a template…</option>}{data.kit_templates.filter(t => showRetired || t.published || !t.ever_published || t.id === selected).sort((a, b) => a.name.localeCompare(b.name) || b.version.localeCompare(a.version)).map((t) => <option key={t.id} value={t.id}>{templateLabel(t)} · {t.published ? "Published" : t.ever_published ? "Retired" : t.edit_locked ? "Locked draft" : "Draft"}</option>)}</select></label><label className="checkbox-label"><input type="checkbox" checked={showRetired} onChange={e => setShowRetired(e.target.checked)} />Show retired versions</label><button className="primary" disabled={busy} onClick={() => { if (!canLeave()) return; setCreating(!creating); setManage(null); setEditing(null); }}>New template / version</button></div>
       {creating && <DraftForm busy={busy} className="template-form" onDirtyChange={onDirtyChange} onSubmit={(e) => { e.preventDefault(); void create(new FormData(e.currentTarget)); }}>
         <h2>Create a draft</h2><label>Copy lines from<select name="source_template_id" defaultValue={template?.id ?? ""} onChange={(e) => { const source = data.kit_templates.find((t) => t.id === e.target.value); if (source) for (const key of ["name", "framework", "category"] as const) { const field = e.currentTarget.form?.elements.namedItem(key) as HTMLInputElement | HTMLSelectElement | null; if (field) field.value = source[key]; } }}><option value="">Start with an empty list</option>{data.kit_templates.map((t) => <option key={t.id} value={t.id}>{templateLabel(t)}</option>)}</select></label>
         {field("name", "Template name", template?.name, "text", true)}
@@ -250,8 +266,63 @@ export default function TemplatesPage({ data, demo, busy, dirty, onDirtyChange, 
           {(editError || (saveFailed && serverError)) && <div role="alert" className="error">{editError || serverError}</div>}
           <div className="template-actions"><button className="primary" disabled={busy}>Save line</button><button className="secondary" value="next" disabled={busy}>Save and review next</button></div><button className="secondary" type="button" onClick={() => openLine(null)}>Cancel</button>
         </DraftForm>}
-        <div className="toolbar template-line-filters"><input aria-label="Search template lines" placeholder="Find item, bag or code…" value={search} onChange={(e) => setSearch(e.target.value)} /><label className="checkbox-label"><input type="checkbox" checked={needsReview} onChange={e => setNeedsReview(e.target.checked)} />Needs review only</label></div>
-        <div className="table-wrap"><table><thead><tr><th>Position</th><th>Item / bag</th><th>Item ID</th><th>Pack breakdown</th><th>Baseline packs</th><th>Scaling</th>{templateCrewBands.map(band => <th key={band}>{band} crew</th>)}<th>Expiry / storage</th><th>Sell / pack</th><th>Review</th><th>Actions</th></tr></thead><tbody>{lines.filter((i) => `${i.description} ${i.attributes.item_id ?? ""} ${i.source_code} ${i.location} ${i.pack_description}`.toLowerCase().includes(search.toLowerCase()) && (!needsReview || !isTemplateLineReviewed(i))).map((i) => <tr key={i.id}><td>{lines.indexOf(i) + 1}</td><td><strong>{i.description}</strong><small><span className="bag-colour-swatch" style={{ backgroundColor: bagColour(i) }} aria-hidden="true" />{i.location}</small><small>{String(i.attributes.statutory_section ?? "")}</small></td><td><span className="item-code">{String(i.attributes.item_id || i.source_code)}</span></td><td>{i.pack_description || "Not set"}</td><td>{i.attributes.requirement_unknown ? "Missing" : i.baseline_packs}</td><td>{i.scaling === "fixed" ? "Fixed" : templateMaximumPacks(i.attributes) === undefined ? "Scales" : `Scales up to ${templateMaximumPacks(i.attributes)} packs`}</td>{templateCrewBands.map(band => <td key={band}>{i.attributes.requirement_unknown ? "-" : requiredPacks(Number(i.baseline_packs), i.scaling, band, templateMaximumPacks(i.attributes))}</td>)}<td>{[i.attributes.ned && "NED", i.attributes.refrigerated && "Refrigerated", i.attributes.masters_safe && "Master’s safe", i.attributes.flammable && "Flammable"].filter(Boolean).join(" · ") || "Dated"}</td><td>{i.attributes.price_missing ? "Price needs review" : packPrice.format(i.unit_price)}</td><td>{isTemplateLineReviewed(i) ? "Reviewed" : templateLineIssues(i).join(", ") || "Needs review"}</td><td>{!locked && <div className="row-actions"><button className="secondary compact" disabled={busy} onClick={() => openLine(i)}>Edit</button><button className="text-button" disabled={busy} onClick={() => { if (canLeave() && window.confirm(`Delete ${i.description} from this draft?`)) { setEditing(null); void command("delete_template_item", { template_id: template.id, item_id: i.id, expected_revision: i.edit_revision }); } }}>Delete</button></div>}</td></tr>)}</tbody></table></div>
+        <div className="toolbar template-line-filters">
+          <input aria-label="Search template lines" placeholder="Find item, bag or code…" value={search} onChange={(e) => {
+            setSearch(e.target.value);
+            setCollapsedBags(new Set());
+          }} />
+          <label className="checkbox-label"><input type="checkbox" checked={needsReview} onChange={e => {
+            setNeedsReview(e.target.checked);
+            setCollapsedBags(new Set());
+          }} />Needs review only</label>
+          <div className="template-actions">
+            <button className="secondary" disabled={!groups.size || ![...groups.keys()].some(bag => collapsedBags.has(bag))} onClick={() => setCollapsedBags(new Set())}>Expand all bags</button>
+            <button className="secondary" disabled={!groups.size || [...groups.keys()].every(bag => collapsedBags.has(bag))} onClick={() => setCollapsedBags(new Set(groups.keys()))}>Collapse all bags</button>
+          </div>
+        </div>
+        <div className="table-wrap"><table className="template-lines-table">
+          <thead><tr><th>Item</th><th>Item ID</th><th>Pack breakdown</th><th>10 crew</th><th>20 crew</th><th>Sell / pack</th><th>Review</th><th>Actions</th></tr></thead>
+          {[...groups.entries()].map(([bag, group]) => {
+            const collapsed = collapsedBags.has(bag);
+            return <tbody key={bag}>
+              <tr className="template-bag-row"><th scope="rowgroup" colSpan={8}>
+                <button type="button" className="template-bag-toggle" aria-expanded={!collapsed} onClick={() => toggleBag(bag)}>
+                  <span aria-hidden="true">{collapsed ? "▸" : "▾"}</span>
+                  <span className="bag-colour-swatch" style={{ backgroundColor: bagColour(group[0].line) }} aria-hidden="true" />
+                  <strong>{bag || "Unassigned bag"}</strong>
+                  <small>{group.length} {group.length === 1 ? "line" : "lines"}</small>
+                </button>
+              </th></tr>
+              {!collapsed && group.map(({ line: i, position }) => {
+                const maximum = templateMaximumPacks(i.attributes);
+                const packs = (band: number) => i.attributes.requirement_unknown ? "—" : requiredPacks(Number(i.baseline_packs), i.scaling, band, maximum);
+                return <tr key={i.id} className="template-item-row">
+                  <td data-label="Item"><strong>{i.description}</strong><small>
+                    {typeof i.attributes.bag_colour === "string" && <span className="bag-colour-swatch" style={{ backgroundColor: bagColour(i) }} aria-label="Custom bag colour" />}
+                    Position {position}
+                  </small><small>{String(i.attributes.statutory_section ?? "")}</small></td>
+                  <td data-label="Item ID"><span className="item-code">{String(i.attributes.item_id || i.source_code)}</span></td>
+                  <td data-label="Pack breakdown">{i.pack_description || "Not set"}</td>
+                  <td data-label="10 crew">{packs(10)}</td><td data-label="20 crew">{packs(20)}</td>
+                  <td data-label="Sell / pack">{i.attributes.price_missing ? "Price needs review" : packPrice.format(i.unit_price)}</td>
+                  <td data-label="Review">{isTemplateLineReviewed(i) ? "Reviewed" : templateLineIssues(i).join(", ") || "Needs review"}</td>
+                  <td data-label="Actions">{locked ? <details><summary>Crew quantities</summary>
+                    <small>{i.scaling === "fixed" ? "Fixed quantity" : maximum === undefined ? "Scales by crew band" : `Scales up to ${maximum} packs`}</small>
+                    {templateCrewBands.map(band => <small key={band}>{band} crew · {packs(band)} packs</small>)}
+                  </details> : <div className="row-actions">
+                    <button className="secondary compact" disabled={busy} onClick={() => openLine(i)}>Edit</button>
+                    <button className="text-button" disabled={busy} onClick={() => {
+                      if (canLeave() && window.confirm(`Delete ${i.description} from this draft?`)) {
+                        setEditing(null);
+                        void command("delete_template_item", { template_id: template.id, item_id: i.id, expected_revision: i.edit_revision });
+                      }
+                    }}>Delete</button>
+                  </div>}</td>
+                </tr>;
+              })}
+            </tbody>;
+          })}
+        </table>{!groups.size && <p className="empty">No template lines match these filters.</p>}</div>
       </>}
       {!template && !creating && <div className="empty"><h3>Manage your kit lists</h3><p>Choose a version to review its requirements, or create a new draft.</p></div>}
     </section>
