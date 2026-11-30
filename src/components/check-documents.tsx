@@ -3,7 +3,7 @@ import DraftForm from "./draft-form";
 import { useState } from "react";
 import type { CheckPanelProps } from "./check-setup";
 import { checkItemsInWorkbookOrder } from "@/lib/workbook-order";
-import { expiryText, parseExpiryMonth } from "@/lib/check-workflow";
+import { activeBatches, expiryText, lineSlots, parseExpiryMonth } from "@/lib/check-workflow";
 import { euros, quantities } from "@/lib/rules";
 import type { LegacyItem } from "@/lib/types";
 
@@ -27,6 +27,14 @@ export function LegacyItems({data,check,busy,command}:CheckPanelProps){
 }
 export function DocumentsPanel({data,check,demo=false}:CheckPanelProps&{demo?:boolean}){
  const [status,setStatus]=useState(""),[loading,setLoading]=useState(false);
+ const items=checkItemsInWorkbookOrder(data,check.id);
+ const hasExtraExpiry=items.some(item=>lineSlots(activeBatches(data,item,"arrival")).length>2||
+  lineSlots(activeBatches(data,item,"supply")).length>2);
+ function downloadStock(){
+  const rows=items.flatMap(item=>data.batches.filter(batch=>batch.check_item_id===item.id&&!batch.voided_at)
+   .map(batch=>[item.attributes?.item_id||item.source_code,item.description,item.location,batch.kind,batch.quantity,batch.no_expiry?"NED":batch.expiry]));
+  downloadCsv("kit-stock-expiries.csv",[["Item ID","Item","Bag","Stock status","Packs","Expiry"],...rows]);
+ }
  async function download(format:"xlsx"|"pdf",sheet="all"){
   setStatus("");setLoading(true);
   try{
@@ -38,5 +46,5 @@ export function DocumentsPanel({data,check,demo=false}:CheckPanelProps&{demo?:bo
    const url=URL.createObjectURL(bytes),a=document.createElement("a");a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
   }catch(err){setStatus(err instanceof Error?err.message:"Unable to export");}finally{setLoading(false);}
  }
- return <section className="panel workflow-panel"><div className="section-heading"><div><h2>Original Excel-format documents</h2><p>The workbook preserves the original sheet styles, bag colours, company branding, directory and certificate layout.</p></div></div><p className="info">Certificates are exported as DRAFT / NOT ISSUED. Review and sign the certificate in your approved process. Downloading does not issue or sign a certificate.</p><div className="workflow-actions"><button className="primary" disabled={loading} onClick={()=>void download("xlsx")}>Download complete Excel workbook</button>{[["directory","Kit directory PDF"],["certificate","Draft certificate PDF"],["replaced","Replaced items PDF"]].map(([sheet,label])=><button key={sheet} className="secondary" disabled={loading} onClick={()=>void download("pdf",sheet)}>{label}</button>)}</div><p>PDF uses the original Excel sheets rendered by LibreOffice on the server. If a renderer is unavailable, download the workbook and export the required sheet to PDF in Excel.</p>{status&&<p className="error" role="alert">{status}</p>}<details><summary>What is included?</summary><p>Configuration, reconciliation, arrival, cost analysis, quote and invoice, pick and fill, directory, draft certificate, replaced items, forecast and the attached legacy-items sheet. An export stops with an explanation if a custom line cannot be mapped to the original layout; it will not silently omit it.</p></details></section>;
+ return <section className="panel workflow-panel"><div className="section-heading"><div><h2>Original Excel-format documents</h2><p>The workbook preserves the original sheet styles, bag colours, company branding, directory and certificate layout.</p></div></div><p className="info">Certificates are exported as DRAFT / NOT ISSUED. Review and sign the certificate in your approved process. Downloading does not issue or sign a certificate.</p><div className="workflow-actions"><button className="primary" disabled={loading} onClick={()=>void download("xlsx")}>Download complete Excel workbook</button>{[["directory","Kit directory PDF"],["certificate","Draft certificate PDF"],["replaced","Replaced items PDF"]].map(([sheet,label])=><button key={sheet} className="secondary" disabled={loading} onClick={()=>void download("pdf",sheet)}>{label}</button>)}</div>{hasExtraExpiry&&<div className="workflow-actions"><p>The original workbook has two expiry columns per stage. This check has additional expiry groups.</p><button className="secondary" onClick={downloadStock}>Download all stock expiries (CSV)</button></div>}<p>PDF uses the original Excel sheets rendered by LibreOffice on the server. If a renderer is unavailable, download the workbook and export the required sheet to PDF in Excel.</p>{status&&<p className="error" role="alert">{status}</p>}<details><summary>What is included?</summary><p>Configuration, reconciliation, arrival, cost analysis, quote and invoice, pick and fill, directory, draft certificate, replaced items, forecast and the attached legacy-items sheet. An export stops with an explanation if a custom line cannot be mapped to the original layout; it will not silently omit it.</p></details></section>;
 }

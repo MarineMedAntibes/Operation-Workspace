@@ -33,7 +33,7 @@ export default function CheckReconciliation({data,check,busy,command}:CheckPanel
     const expiry=quantity?reconciliationExpiry(row.expiry):{expiry:"",no_expiry:false};
     const group=groups.get(item.id)??{item_id:item.id,slots:[],expected_batch_ids:activeBatches(data,item,"arrival").map(b=>b.id),source_rows:[]};
     if(quantity){const existing=group.slots.find(s=>s.expiry===expiry.expiry&&s.no_expiry===expiry.no_expiry);if(existing)existing.quantity+=quantity;else group.slots.push({quantity,...expiry});}
-    if(group.slots.length>2)throw new Error(`${item.description}: more than two expiry groups. Review and split the source inventory before applying.`);
+    if(group.slots.length>3)throw new Error(`${item.description}: more than three expiry groups. Review and split the source inventory before applying.`);
     group.source_rows.push({row:row.row,description:row.description,quantity,expiry:row.expiry});groups.set(item.id,group);
   }
   if(!groups.size)throw new Error("Confirm at least one match first.");

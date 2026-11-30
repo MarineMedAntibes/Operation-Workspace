@@ -10,7 +10,7 @@ import { demoWorkspace } from "../src/lib/demo";
 test("quick expiry entry accepts both formats and rejects malformed months",()=>{
  assert.equal(parseExpiryMonth("02/12"),"2012-02-01");assert.equal(parseExpiryMonth("02/2012"),"2012-02-01");assert.equal(parseExpiryMonth("2/28"),"2028-02-01");
  for(const input of ["13/28","00/2028","02/2","2028-02-12","unknown"])assert.throws(()=>parseExpiryMonth(input));
- assert.throws(()=>workflowSchemas.save_line_slots.parse({item_id:"test",phase:"arrival",slots:[1,2,3].map(()=>({quantity:1,no_expiry:true,expiry:""})),expected_batch_ids:[]}));
+ assert.throws(()=>workflowSchemas.save_line_slots.parse({item_id:"test",phase:"arrival",slots:[1,2,3,4].map(()=>({quantity:1,no_expiry:true,expiry:""})),expected_batch_ids:[]}));
 });
 test("reconciliation preserves CSV quoting and produces suggestions without confirming mappings",()=>{
  const rows=reconciliationRows(parseDelimited('description,quantity,expiry,item ID,bag\n"Dressing, sterile",2,02/28,,First aid\n"Quoted ""item""",1,NED,,Bag'));
@@ -19,7 +19,7 @@ test("reconciliation preserves CSV quoting and produces suggestions without conf
  assert.ok(Array.isArray(candidate));assert.equal("confirmed" in rows[0],false);
  assert.throws(()=>parseDelimited('"unfinished'));
 });
-test("two-slot saves are atomic, preserve correction history and reject stale edits",async()=>{
+test("three-slot saves are atomic, preserve correction history and reject stale edits",async()=>{
  const db=new PGlite({ extensions: { pgcrypto } });try{
   await db.exec(`create role anon;create role authenticated;create schema auth;create table auth.users(id uuid primary key);create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;grant usage on schema auth to authenticated;grant execute on function auth.uid() to authenticated;`);
   const dir=new URL("../supabase/migrations/",import.meta.url);for(const n of(await readdir(dir)).filter(n=>n.endsWith(".sql")).sort())await db.exec(await readFile(new URL(n,dir),"utf8"));
@@ -32,16 +32,17 @@ test("two-slot saves are atomic, preserve correction history and reject stale ed
   const item=await id("insert into public.check_items(check_id,template_item_id,source_code,description,required_packs,unit_price)values($1,$2,'CODE','Fixture item',5,10)returning id",[check,ti]);
   await db.exec(`set role authenticated;set request.jwt.claim.sub='${staff}';`);
   const run=async(action:string,payload:object)=>db.query("select public.workspace_command($1,$2::jsonb)",[action,JSON.stringify(payload)]);
-  const payload={item_id:item,phase:"arrival",slots:[{quantity:2,expiry:"2028-02-01",no_expiry:false},{quantity:1,expiry:"2026-02-01",no_expiry:false}],expected_batch_ids:[],reviewed:true};
+  const payload={item_id:item,phase:"arrival",slots:[{quantity:2,expiry:"2028-02-01",no_expiry:false},{quantity:1,expiry:"2026-02-01",no_expiry:false},{quantity:1,expiry:"2029-02-01",no_expiry:false}],expected_batch_ids:[],reviewed:true};
   await run("save_line_slots",payload);
   const rows=(await db.query<{id:string;kind:string}>("select id,kind from public.batches where voided_at is null")).rows;
-  assert.equal(rows.length,2);assert.deepEqual(rows.map(r=>r.kind).sort(),["kept","removed"]);
+  assert.equal(rows.length,3);assert.deepEqual(rows.map(r=>r.kind).sort(),["kept","kept","removed"]);
+  assert.equal((await db.query<{assessment_state:string}>("select assessment_state from public.check_items")).rows[0].assessment_state,"reviewed");
   await assert.rejects(()=>run("save_line_slots",payload),/This line changed/);
   const expected_batch_ids=rows.map(r=>r.id);
-  await assert.rejects(()=>run("save_line_slots",{...payload,expected_batch_ids,slots:[...payload.slots,{quantity:1,expiry:"2029-02-01",no_expiry:false}]}),/no more than two/);
-  assert.equal((await db.query("select id from public.batches where voided_at is null")).rows.length,2);
+  await assert.rejects(()=>run("save_line_slots",{...payload,expected_batch_ids,slots:[...payload.slots,{quantity:1,expiry:"2030-02-01",no_expiry:false}]}),/no more than three/);
+  assert.equal((await db.query("select id from public.batches where voided_at is null")).rows.length,3);
   await run("save_line_slots",{...payload,expected_batch_ids,slots:[{quantity:3,expiry:"2028-02-01",no_expiry:false}]});
-  assert.equal((await db.query("select id from public.batches where voided_at is not null")).rows.length,2);
+  assert.equal((await db.query("select id from public.batches where voided_at is not null")).rows.length,3);
   assert.equal(Number((await db.query<{kept:number;needed:number}>("select kept,needed from public.line_quantities where id=$1",[item])).rows[0].kept),3);
   const current=(await db.query<{id:string}>("select id from public.batches where voided_at is null")).rows;
   await run("reconcile_stock",{check_id:check,source_name:"Prior list",groups:[{item_id:item,slots:[{quantity:1,expiry:"2029-01-01",no_expiry:false}],expected_batch_ids:current.map(r=>r.id),source_rows:[{row:2,description:"Fixture item",quantity:1,expiry:"01/29"}]}]});

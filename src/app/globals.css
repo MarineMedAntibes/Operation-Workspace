@@ -65,6 +65,8 @@ dialog .draft-controls { padding: 14px 25px 0; }
 .template-lines-table .template-bag-row th { padding: 0; background: #edf3ef; }
 .template-bag-toggle { display: flex; gap: 8px; align-items: center; width: 100%; padding: 12px; border: 0; background: transparent; color: var(--ink); text-align: left; white-space: normal; }
 .template-bag-toggle:hover { background: #e1ece5; }
+.template-bag-chevron { display: grid; place-items: center; flex: 0 0 32px; height: 32px; border-radius: 5px; background: #d5e5dc; color: #173d30; }
+.template-bag-toggle:hover .template-bag-chevron { background: #c4dbcf; }
 .template-bag-toggle strong { font-size: 14px; min-width: 0; overflow-wrap: anywhere; }
 .template-bag-toggle .bag-colour-swatch { flex-shrink: 0; margin: 0; }
 .template-bag-toggle small { margin-inline-start: auto; white-space: nowrap; }
@@ -76,3 +78,11 @@ dialog .draft-controls { padding: 14px 25px 0; }
   .template-lines-table .template-item-row td:first-child { grid-column: 1 / -1; }
   .template-lines-table .template-item-row td:not(:first-child)::before { content: attr(data-label); display: block; color: var(--muted); font-size: 12px; }
 }
+
+.check-bag { margin-block: 20px; }
+.check-bag-heading { margin: 0 0 10px; border-inline-start: 8px solid; border-radius: 5px; background: #edf3ef; }
+.check-pack-breakdown { margin-block: 6px; }
+.check-pack-breakdown p { font-weight: 600; }
+
+.expiry-slots { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 1100px) { .expiry-slots { grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); } }

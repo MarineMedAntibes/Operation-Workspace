@@ -69,6 +69,7 @@ export default function WorkspaceApp({ initial, demo }: { initial: Workspace; de
   const [modal, setModal] = useState<Modal | null>(null);
   const [directory, setDirectory] = useState(false);
   const [busy, setBusy] = useState(false);
+  const savingCommand = useRef(false);
   const [templateDirty, setTemplateDirty] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -94,7 +95,8 @@ export default function WorkspaceApp({ initial, demo }: { initial: Workspace; de
   }, [demo]);
 
   async function command(action: Action, payload: Record<string, unknown>) {
-    if (busy) return;
+    if (savingCommand.current) return;
+    savingCommand.current = true;
     setBusy(true); setError(""); setNotice("");
     try {
       let next: Workspace;
@@ -117,7 +119,7 @@ export default function WorkspaceApp({ initial, demo }: { initial: Workspace; de
       if (action === "create_quote" || action === "prepare_quote") setTab("Quote");
       return true;
     } catch (e) { setError(e instanceof Error ? e.message : "Unable to save."); return false; }
-    finally { setBusy(false); }
+    finally { savingCommand.current = false; setBusy(false); }
   }
 
   useEffect(() => {

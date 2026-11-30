@@ -40,6 +40,10 @@ begin
 
   if action = 'delete_template' then
     target := (payload->>'template_id')::uuid;
+    -- Older deployments can apply shared pricing after the passphrase-lock migration.
+    if exists(select 1 from public.kit_templates t where t.id = target and to_jsonb(t)->>'edit_locked' = 'true') then
+      raise exception 'Unlock this draft before making changes';
+    end if;
     perform 1 from public.kit_templates t where t.id = target and not t.published and not t.ever_published
       and not exists(select 1 from public.kit_checks c where c.template_id = t.id);
     if not found then raise exception 'Only unused drafts can be deleted. Retire published versions.'; end if;

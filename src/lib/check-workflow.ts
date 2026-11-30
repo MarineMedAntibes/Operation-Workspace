@@ -42,8 +42,8 @@ export const workflowSchema = z.object({
 export const workflowSchemas = {
   save_check_header: z.object({check_id:id,check_date:z.iso.date(),valid_until:z.iso.date(),crew:z.coerce.number().int().min(1).max(60),job_type:z.enum(["Routine Refill","Category Swap","Restructure","New Build"]),loyalty:z.boolean(),reason:z.string().trim().min(1).max(4000)}).refine(v=>v.valid_until>v.check_date,"Coverage end must be after the check date."),
   save_check_setup: z.object({ check_id: id, workflow: workflowSchema }),
-  save_line_slots: z.object({ item_id: id, phase: z.enum(["arrival", "supply"]), slots: z.array(slotSchema).max(2), expected_batch_ids: z.array(id).max(100), expected_valid_until:z.iso.date().optional(),expected_required_packs:money.optional(), reviewed: z.boolean().default(true), notes: text.default("") }),
-  reconcile_stock: z.object({ check_id: id, source_name: z.string().trim().min(1).max(500), groups: z.array(z.object({ item_id: id, slots: z.array(slotSchema).max(2), expected_batch_ids: z.array(id).max(100), source_rows: z.array(z.object({ row: z.number().int(), description: text, quantity: z.number(), expiry: text })).max(500) })).min(1).max(500) }),
+  save_line_slots: z.object({ item_id: id, phase: z.enum(["arrival", "supply"]), slots: z.array(slotSchema).max(3), expected_batch_ids: z.array(id).max(100), expected_valid_until:z.iso.date().optional(),expected_required_packs:money.optional(), reviewed: z.boolean().default(true), notes: text.default("") }),
+  reconcile_stock: z.object({ check_id: id, source_name: z.string().trim().min(1).max(500), groups: z.array(z.object({ item_id: id, slots: z.array(slotSchema).max(3), expected_batch_ids: z.array(id).max(100), source_rows: z.array(z.object({ row: z.number().int(), description: text, quantity: z.number(), expiry: text })).max(500) })).min(1).max(500) }),
   revise_quote: z.object({ check_id: id, reason: z.string().trim().min(1).max(4000) }),
   prepare_quote: z.object({ check_id: id }),
   create_invoice: z.object({ check_id: id, invoice_number: z.string().trim().min(1).max(100) }),

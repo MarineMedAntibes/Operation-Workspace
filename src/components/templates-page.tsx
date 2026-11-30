@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import type { Template, TemplateItem, Workspace } from "@/lib/types";
 import type { Action } from "@/lib/commands";
 import { requiredPacks } from "@/lib/rules";
@@ -287,7 +288,9 @@ export default function TemplatesPage({ data, demo, busy, dirty, onDirtyChange, 
             return <tbody key={bag}>
               <tr className="template-bag-row"><th scope="rowgroup" colSpan={8}>
                 <button type="button" className="template-bag-toggle" aria-expanded={!collapsed} onClick={() => toggleBag(bag)}>
-                  <span aria-hidden="true">{collapsed ? "▸" : "▾"}</span>
+                  <span className="template-bag-chevron" aria-hidden="true">
+                    {collapsed ? <ChevronRight size={24} strokeWidth={2.5} /> : <ChevronDown size={24} strokeWidth={2.5} />}
+                  </span>
                   <span className="bag-colour-swatch" style={{ backgroundColor: bagColour(group[0].line) }} aria-hidden="true" />
                   <strong>{bag || "Unassigned bag"}</strong>
                   <small>{group.length} {group.length === 1 ? "line" : "lines"}</small>
