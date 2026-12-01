@@ -1,6 +1,19 @@
 import type { TemplateItem } from "./types";
+import { requiredPacks } from "./rules";
 
 export const templateCrewBands = [10, 20, 30, 40, 60] as const;
+export const editableCrewBands = [10, 20, 30, 40, 50, 60] as const;
+
+export function templateCrewQuantity(attributes: TemplateItem["attributes"], band: number) {
+  const value = (attributes.crew_packs as Record<string, unknown> | undefined)?.[band];
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 1000000 ? value : undefined;
+}
+
+export function templateRequiredPacks(line: TemplateItem, crew: number) {
+  const band = editableCrewBands.find(value => crew <= value);
+  const explicit = band === undefined ? undefined : templateCrewQuantity(line.attributes, band);
+  return explicit ?? requiredPacks(Number(line.baseline_packs), line.scaling, crew, templateMaximumPacks(line.attributes));
+}
 
 export function templateMaximumPacks(attributes: TemplateItem["attributes"]) {
   const maximum = attributes.maximum_packs;

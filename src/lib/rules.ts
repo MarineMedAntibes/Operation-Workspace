@@ -11,6 +11,11 @@ export function requiredPacks(baseline: number, scaling: "fixed" | "band", crew:
   const scaled = Math.round(baseline * band / 10);
   return maximum === undefined ? scaled : Math.min(scaled, maximum);
 }
+export function matchesKitLine(search: string, ...fields: unknown[]) {
+  const normalize = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  const haystack = normalize(fields.join(" "));
+  return normalize(search).split(" ").every(token => haystack.includes(token));
+}
 export function addMonths(date: string, months: number) {
   const parsed = new Date(date + "T00:00:00Z");
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== date) throw new Error("Invalid date.");

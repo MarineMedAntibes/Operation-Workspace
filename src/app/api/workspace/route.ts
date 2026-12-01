@@ -47,13 +47,21 @@ export async function POST(request: Request) {
     const cappedLine = command.action === "save_template_item" && "attributes" in command.payload &&
       command.payload.attributes && Object.hasOwn(command.payload.attributes, "maximum_packs");
     const reorderedLine = command.action === "save_template_item" && "line_order" in command.payload && command.payload.line_order;
-    const { error } = reorderedLine
+    const profiledLine = command.action === "save_template_item" && "attributes" in command.payload &&
+      typeof command.payload.attributes === "object" && command.payload.attributes !== null &&
+      (Object.hasOwn(command.payload.attributes, "crew_packs") || Object.hasOwn(command.payload.attributes, "primary_catalogue_product_id"));
+    const { error } = profiledLine
+      ? await db.rpc("save_profiled_template_item", { payload: command.payload })
+      : reorderedLine
       ? await db.rpc("save_reordered_template_item", { payload: command.payload })
       : cappedLine
       ? await db.rpc("save_capped_template_item", { payload: command.payload })
       : await db.rpc(catalogueCommand ? "workspace_catalogue_command" : directoryCommand ? "workspace_directory_command" : "workspace_command", command);
     if (catalogueCommand && error?.code === "PGRST202") {
       return NextResponse.json({ error: "Apply the catalogue item codes migration in Supabase before saving links." }, { status: 503 });
+    }
+    if (profiledLine && error?.code === "PGRST202") {
+      return NextResponse.json({ error: "Apply the template supplier and crew migration in Supabase first." }, { status: 503 });
     }
     if (reorderedLine && error?.code === "PGRST202") {
       return NextResponse.json({ error: "Apply the template line order migration in Supabase before saving a new position." }, { status: 503 });

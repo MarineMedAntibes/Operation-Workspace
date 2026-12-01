@@ -1,10 +1,10 @@
 import { z } from "zod";
 import type { Workspace, Batch } from "./types";
-import { addMonths, keepExisting, quantities, requiredPacks, validSupplyExpiry } from "./rules";
+import { addMonths, keepExisting, quantities, validSupplyExpiry } from "./rules";
 import { workflowSchemas, applySlotCommand } from "./check-workflow";
 import { catalogueCodeKey, catalogueItemId, demoCatalogueItemId } from "./catalogue";
 import { calculateFinance } from "./finance";
-import { isTemplateLineReviewed, templateLineIssues, templateMaximumPacks, templatePriceKey } from "./template-review";
+import { isTemplateLineReviewed, templateLineIssues, templateMaximumPacks, templatePriceKey, templateRequiredPacks } from "./template-review";
 
 const text = z.string().trim().min(1).max(500);
 const optional = z.string().trim().max(4000).default("");
@@ -113,7 +113,7 @@ export function applyDemoCommand(original: Workspace, input: unknown): Workspace
       Object.assign(check,{check_date:header.check_date,valid_until:header.valid_until,crew:header.crew,job_type:header.job_type,loyalty:header.loyalty});
       for(const line of data.check_items.filter(i=>i.check_id===check.id)){
         const template=data.template_items.find(t=>t.id===line.template_item_id);
-        if(oldCrew!==header.crew&&template&&!line.attributes?.edited_at&&line.attributes?.source_override_add_packs==null)line.required_packs=requiredPacks(template.baseline_packs,template.scaling,header.crew,templateMaximumPacks(template.attributes));
+        if(oldCrew!==header.crew&&template&&!line.attributes?.edited_at&&line.attributes?.source_override_add_packs==null)line.required_packs=templateRequiredPacks(template,header.crew);
         line.assessment_state='unreviewed';
         for(const batch of data.batches.filter(b=>b.check_item_id===line.id&&!b.voided_at&&b.kind!=='supplied')){
           batch.voided_at=new Date().toISOString();data.batches.push({...batch,id:crypto.randomUUID(),voided_at:null,kind:keepExisting(batch.expiry,batch.no_expiry,header.valid_until)?'kept':'removed',notes:`Reassessed after header correction: ${header.reason}`});
@@ -341,7 +341,7 @@ export function applyDemoCommand(original: Workspace, input: unknown): Workspace
       }
       data.check_items = data.check_items.filter(item => item.check_id !== existing.id);
     } else data.kit_checks.push(check);
-    for (const item of templateItems) data.check_items.push({ id: crypto.randomUUID(), check_id: check.id, template_item_id: item.id, source_code: item.source_code, description: item.description, location: item.location, pack_description: item.pack_description, required_packs: requiredPacks(item.baseline_packs, item.scaling, check.crew, templateMaximumPacks(item.attributes)), unit_price: item.unit_price, assessment_state: "unreviewed", attributes: structuredClone(item.attributes), kill_line: false });
+    for (const item of templateItems) data.check_items.push({ id: crypto.randomUUID(), check_id: check.id, template_item_id: item.id, source_code: item.source_code, description: item.description, location: item.location, pack_description: item.pack_description, required_packs: templateRequiredPacks(item,check.crew), unit_price: item.unit_price, assessment_state: "unreviewed", attributes: structuredClone(item.attributes), kill_line: false });
   } else if (action === "archive_kit_check" || action === "restore_kit_check" || action === "delete_kit_check") {
     const check = data.kit_checks.find(row => row.id === p.check_id);
     if (!check) throw new Error("Kit check not found.");

@@ -75,14 +75,20 @@ test("three-slot saves are atomic, preserve correction history and reject stale 
 
   await db.exec("reset role");
   const replacement=await id("insert into public.kit_templates(name,framework,category,version,published) values('Replacement','MSN','CAT A','test',true) returning id");
-  await db.query("insert into public.template_items(template_id,source_code,description,baseline_packs,scaling,unit_price,attributes) values ($1,'NEW','Replacement item',2,'band',5,'{\"maximum_packs\":3}')",[replacement]);
+  const replacementLine=await id("insert into public.template_items(template_id,source_code,description,baseline_packs,scaling,unit_price,attributes) values ($1,'NEW','Replacement item',2,'band',5,'{\"maximum_packs\":3,\"crew_packs\":{\"10\":4,\"50\":7}}') returning id",[replacement]);
+  await assert.rejects(()=>db.query("update public.template_items set attributes=attributes || '{\"crew_packs\":{\"30\":1.5}}' where id=$1",[replacementLine]),/whole-pack quantities/);
+  await assert.rejects(()=>db.query("update public.template_items set attributes=attributes || '{\"primary_catalogue_product_id\":\"missing\"}' where id=$1",[replacementLine]),/catalogue product with a supplier/);
   await db.exec("set role authenticated");
   const draft=await id("select public.workspace_command('create_check',$1::jsonb) as id",[JSON.stringify({vessel_id:vessel,template_id:template,check_date:"2026-11-20",job_type:"Routine Refill"})]);
   const change=(checkId:string)=>db.query("select public.change_check_template($1::jsonb)",[JSON.stringify({check_id:checkId,expected_template_id:template,template_id:replacement})]);
   await assert.rejects(()=>change(check),/before recording stock/);
   await change(draft);
-  const nextLines=await db.query<{source_code:string}>("select source_code from public.check_items where check_id=$1",[draft]);
-  assert.deepEqual(nextLines.rows,[{source_code:"NEW"}]);
+  const nextLines=await db.query<{source_code:string;required_packs:string}>("select source_code,required_packs from public.check_items where check_id=$1",[draft]);
+  assert.equal(nextLines.rows[0].source_code,"NEW");
+  assert.equal(Number(nextLines.rows[0].required_packs),4);
+  await run("save_check_header",{check_id:draft,check_date:"2026-11-20",valid_until:"2027-11-20",crew:45,job_type:"Routine Refill",loyalty:false,reason:"Corrected crew"});
+  const updated=await db.query<{required_packs:string}>("select required_packs from public.check_items where check_id=$1",[draft]);
+  assert.equal(Number(updated.rows[0].required_packs),7);
   await assert.rejects(()=>change(draft),/already changed/);
   await db.query("insert into storage.objects values ('kit-check-attachments',$1)",[`${draft}/oxygen/certificate.pdf`]);
   await assert.rejects(()=>db.query("insert into storage.objects values ('kit-check-attachments',$1)",[`${draft}/wrong/certificate.pdf`]),/row-level security/);

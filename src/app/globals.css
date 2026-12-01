@@ -177,3 +177,25 @@ dialog .draft-controls { padding: 14px 25px 0; }
 .check-status-banner > div { font-size: 1.1rem; }
 .check-status-banner .badge { font-size: 1rem; padding: .45rem .75rem; }
 .check-status-banner > small { font-size: .95rem; }
+.kit-bag-picker { margin-block: .75rem; }
+.kit-bag-picker summary { font-weight: 700; }
+.kit-bag-picker .template-actions { margin-top: .65rem; max-height: 12rem; overflow: auto; }
+.template-edit-section {
+  grid-column: 1 / -1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit,minmax(min(100%,220px),1fr));
+  gap: .9rem;
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: white;
+}
+.template-edit-section legend { padding-inline: .35rem; font-weight: 700; }
+.template-edit-section > small { grid-column: 1 / -1; }
+.template-crew-inputs {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(auto-fit,minmax(85px,1fr));
+  gap: .5rem;
+}

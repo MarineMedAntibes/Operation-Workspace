@@ -4,8 +4,9 @@ import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import type { Template, TemplateItem, Workspace } from "@/lib/types";
 import type { Action } from "@/lib/commands";
-import { requiredPacks } from "@/lib/rules";
-import { isTemplateLineReviewed, templateCrewBands, templateLineIssues, templateMaximumPacks, templatePriceKey } from "@/lib/template-review";
+import { matchesKitLine, requiredPacks } from "@/lib/rules";
+import { editableCrewBands, isTemplateLineReviewed, templateCrewQuantity, templateLineIssues, templateMaximumPacks, templatePriceKey, templateRequiredPacks } from "@/lib/template-review";
+import { catalogueCodeKey, catalogueItemId } from "@/lib/catalogue";
 import { bagColour } from "@/lib/bag-colour";
 import DraftForm from "./draft-form";
 import { useBulkLineSelection } from "./bulk-line-selection";
@@ -59,8 +60,7 @@ export default function TemplatesPage({ data, demo, busy: commandBusy, dirty, on
   const lines = inWorkbookOrder(data.template_items.filter((i) => i.template_id === selected));
   const groups = new Map<string, { line: TemplateItem; position: number }[]>();
   for (const [index, line] of lines.entries()) {
-    const searchable = [line.description, line.attributes.item_id, line.source_code, line.location, line.pack_description].join(" ").toLowerCase();
-    if (!searchable.includes(search.trim().toLowerCase()) || (needsReview && isTemplateLineReviewed(line))) continue;
+    if (!matchesKitLine(search,line.description,line.attributes.item_id,line.source_code,line.location,line.pack_description) || (needsReview && isTemplateLineReviewed(line))) continue;
     const group = groups.get(line.location) ?? [];
     group.push({ line, position: index + 1 });
     groups.set(line.location, group);
@@ -104,6 +104,15 @@ export default function TemplatesPage({ data, demo, busy: commandBusy, dirty, on
   const currentPreview = preview && preview.line === editing ? preview : { quantity: baseline, maximum: editing && editing !== "new" ? String(templateMaximumPacks(editing.attributes) ?? "") : "", scaling: editing && editing !== "new" ? editing.scaling : "fixed" as const };
   const sharedPricingReady = demo || data.template_sell_prices !== undefined;
   const editedLine = editing && editing !== "new" ? editing : undefined;
+  const supplierProducts = editing ? data.vendor_products.filter(product => product.vendor_id) : [];
+  const catalogueById = new Map(data.vendor_products.map(product => [product.id,product]));
+  const vendorNames = new Map(data.vendors.map(vendor => [vendor.id,vendor.name]));
+  const supplierCodes = [editedLine?.attributes.item_id,editedLine?.attributes.reg_code].filter((code):code is string => typeof code === "string" && !!code.trim()).map(catalogueCodeKey);
+  const preferredProducts = new Set(data.catalogue_product_codes?.filter(link => link.role === "preferred" &&
+    (template?.framework === "ALL" || link.framework === template?.framework) && supplierCodes.includes(link.code_key)).map(link => link.product_id));
+  const importedMatches = new Set(supplierProducts.filter(product => String(product.attributes?.matched_item_ids ?? "")
+    .split(/[;,|\n]+/).some(code => supplierCodes.includes(catalogueCodeKey(code)))).map(product => product.id));
+  const linkedProductId = String(editedLine?.attributes.primary_catalogue_product_id ?? "");
   const itemKey = templatePriceKey(preview?.line === editing ? preview?.itemId : editedLine?.attributes.item_id);
   const packKey = templatePriceKey(preview?.line === editing ? preview?.pack : editedLine?.pack_description);
   const sharedPrice = data.template_sell_prices?.find(price => price.item_key === itemKey && price.pack_key === packKey);
@@ -167,6 +176,22 @@ export default function TemplatesPage({ data, demo, busy: commandBusy, dirty, on
     const quantity = String(form.get("baseline_packs") ?? "").trim();
     const scaling = String(form.get("scaling"));
     const maximum = scaling === "band" ? String(form.get("maximum_packs") ?? "").trim() : "";
+    const crewPacks: Record<string,number> = {};
+    for (const band of editableCrewBands) {
+      const value = String(form.get(`crew_packs_${band}`) ?? "").trim();
+      if (value === "") continue;
+      const packs = Number(value);
+      if (!Number.isInteger(packs) || packs < 0 || packs > 1000000) {
+        setEditError(`Enter a whole-pack quantity for ${band} crew.`);
+        return;
+      }
+      crewPacks[band] = packs;
+    }
+    delete attrs.crew_packs;
+    if (Object.keys(crewPacks).length) attrs.crew_packs = crewPacks;
+    delete attrs.primary_catalogue_product_id;
+    const supplierProduct = String(form.get("primary_catalogue_product_id") ?? "");
+    if (supplierProduct) attrs.primary_catalogue_product_id = supplierProduct;
     delete attrs.maximum_packs;
     if (maximum !== "") {
       const cap = Number(maximum);
@@ -270,6 +295,7 @@ export default function TemplatesPage({ data, demo, busy: commandBusy, dirty, on
           setPreview({ line: editing, quantity: String(form.get("baseline_packs") ?? ""), scaling: form.get("scaling") === "band" ? "band" : "fixed", itemId: String(form.get("item_id") ?? ""), pack: String(form.get("pack_description") ?? ""), maximum: maximum?.value ?? "" });
         }} onSubmit={(e) => { e.preventDefault(); void save(new FormData(e.currentTarget), (e.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "next"); }}>
           <h2 ref={editHeading} tabIndex={-1}>{editing === "new" ? "Add a template line" : `Review ${editing.description}`}</h2>
+          <fieldset className="template-edit-section"><legend>Line information</legend>
           {field("source_code", "Unique line key (Item ID | bag)", editing === "new" ? "" : editing.source_code, "text", true)}
           {field("item_id", "Original Item ID", editing === "new" ? "" : editing.attributes.item_id)}
           {field("description", "Description / medicine and dose", editing === "new" ? "" : editing.description, "text", true)}
@@ -279,20 +305,37 @@ export default function TemplatesPage({ data, demo, busy: commandBusy, dirty, on
           <label>Bag colour<input name="bag_colour" type="color" defaultValue={editing === "new" ? "#5787d4" : bagColour(editing)} /></label>
           <label className="checkbox-label"><input name="use_bag_colour" type="checkbox" defaultChecked={editing !== "new" && !!editing.attributes.bag_colour} />Use custom bag colour</label>
           {field("pack_description", "Pack size / breakdown", editing === "new" ? "" : editing.pack_description)}
-          {field("baseline_packs", "Baseline packs at 10 crew", baseline, "number")}
-          <label>Scaling<select name="scaling" defaultValue={editing === "new" ? "fixed" : editing.scaling}><option value="fixed">Fixed — any crew band</option><option value="band">Scales — crew band / 10</option></select></label>
-          <label>Maximum packs for scaled lines (optional)<input name="maximum_packs" type="number" min={0} max={1000000} step={1}
-            disabled={currentPreview.scaling !== "band"}
-            defaultValue={editing === "new" ? "" : templateMaximumPacks(editing.attributes) ?? ""} /></label>
+          </fieldset><fieldset className="template-edit-section"><legend>Pricing and primary supplier</legend>
           {field("unit_price", "MMA sell price per pack (€) — enter a reviewed price", editing === "new" ? "" : editing.attributes.price_missing ? "" : editing.unit_price, "number")}
           {sharedPricingReady && <div>
             <label className="checkbox-label"><input type="checkbox" name="share_price" disabled={!itemKey || !packKey} />Update shared price</label>
             <small>{sharedPrice ? `Current shared price ${packPrice.format(sharedPrice.unit_price)} per pack. ` : ""}Applies to the same Item ID and pack breakdown in editable drafts. {matchingDraftLines ? `${matchingDraftLines} other draft lines match.` : ""}</small>
           </div>}
-          <div className="template-actions" aria-label="Calculated packs by crew band">{templateCrewBands.map(band => <span key={band}><strong>{band} crew</strong>{" "}{currentPreview.quantity && Number.isFinite(Number(currentPreview.quantity)) && Number(currentPreview.quantity) >= 0 ? requiredPacks(Number(currentPreview.quantity), currentPreview.scaling, band, currentPreview.maximum && Number.isInteger(Number(currentPreview.maximum)) && Number(currentPreview.maximum) >= 0 ? Number(currentPreview.maximum) : undefined) : "—"} packs</span>)}</div>
+          <label>Primary supplier catalogue product<select name="primary_catalogue_product_id" defaultValue={linkedProductId}>
+            <option value="">No primary supplier assigned</option>
+            {linkedProductId&&!supplierProducts.some(product=>product.id===linkedProductId)&&<option value={linkedProductId}>Previously linked catalogue product (unavailable)</option>}
+            {[...supplierProducts].sort((a,b)=>Number(preferredProducts.has(b.id))-Number(preferredProducts.has(a.id))||Number(importedMatches.has(b.id))-Number(importedMatches.has(a.id))||
+              (vendorNames.get(a.vendor_id??"")??"").localeCompare(vendorNames.get(b.vendor_id??"")??"")||a.description.localeCompare(b.description)).map(product=>
+              <option key={product.id} value={product.id}>{preferredProducts.has(product.id)?"Preferred code match · ":importedMatches.has(product.id)?"Imported Item ID match · ":""}{vendorNames.get(product.vendor_id??"")??"Supplier"} · {product.description}{catalogueItemId(product)||product.sku?` · ${catalogueItemId(product)||product.sku}`:""}{product.pack_description?` · ${product.pack_description}`:""}</option>)}
+          </select></label>
+          <small>The linked catalogue product identifies the supplier for this line.</small>
+          </fieldset><fieldset className="template-edit-section"><legend>Line tags and notes</legend>
           {editing !== "new" && editing.attributes.source_arrival_row != null && <p>Source workbook arrival row {String(editing.attributes.source_arrival_row)}</p>}
           {["dose_route", "uses", "side_effects", "statutory_section", "notes"].map((key) => field(key, key.replaceAll("_", " "), editing === "new" ? "" : editing.attributes[key]))}
           {["ned", "refrigerated", "masters_safe", "flammable"].map((key) => <label className="checkbox-label" key={key}><input type="checkbox" name={key} defaultChecked={editing !== "new" && editing.attributes[key] === true} />{key === "ned" ? "No expiry date (NED)" : key.replaceAll("_", " ")}</label>)}
+          </fieldset><fieldset className="template-edit-section"><legend>Crew quantities</legend>
+          {field("baseline_packs", "Baseline packs at 10 crew", baseline, "number")}
+          <label>Scaling<select name="scaling" defaultValue={editing === "new" ? "fixed" : editing.scaling}><option value="fixed">Fixed — any crew band</option><option value="band">Scales — crew band / 10</option></select></label>
+          <label>Maximum packs for scaled lines (optional)<input name="maximum_packs" type="number" min={0} max={1000000} step={1}
+            disabled={currentPreview.scaling !== "band"}
+            defaultValue={editing === "new" ? "" : templateMaximumPacks(editing.attributes) ?? ""} /></label>
+          <div className="template-crew-inputs">
+            {editableCrewBands.map(band=><label key={band}>{band} crew<input name={`crew_packs_${band}`} aria-label={`Packs for ${band} crew`} type="number" min={0} max={1000000} step={1}
+              placeholder={currentPreview.quantity!=="" && Number(currentPreview.quantity)>=0 ? String(requiredPacks(Number(currentPreview.quantity),currentPreview.scaling,band,currentPreview.maximum?Number(currentPreview.maximum):undefined)) : ""}
+              defaultValue={editedLine ? templateCrewQuantity(editedLine.attributes,band) ?? "" : ""} /></label>)}
+          </div>
+          <small>Blank boxes use the calculated quantity. To stop scaling after 30 crew, enter the same pack count at 30, 40, 50 and 60.</small>
+          </fieldset>
           <label className="checkbox-label"><input type="checkbox" name="price_quantity_reviewed" />I verified the sell price per pack, pack breakdown and crew quantities for this line.</label>
           {(editError || (saveFailed && serverError)) && <div role="alert" className="error">{editError || serverError}</div>}
           <div className="template-actions"><button className="primary" disabled={busy}>Save line</button><button className="secondary" value="next" disabled={busy}>Save and review next</button></div><button className="secondary" type="button" onClick={() => openLine(null)}>Cancel</button>
@@ -337,12 +380,12 @@ export default function TemplatesPage({ data, demo, busy: commandBusy, dirty, on
               </th></tr>
               {!collapsed && group.map(({ line: i, position }) => {
                 const maximum = templateMaximumPacks(i.attributes);
-                const packs = (band: number) => i.attributes.requirement_unknown ? "—" : requiredPacks(Number(i.baseline_packs), i.scaling, band, maximum);
+                const packs = (band: number) => i.attributes.requirement_unknown ? "—" : templateRequiredPacks(i,band);
                 return <tr key={i.id} className="template-item-row">
                   <td data-label="Item">{!locked && <input type="checkbox" aria-label={`Select ${i.description}`} disabled={busy} checked={bulk.ids.includes(i.id)} onChange={() => bulk.toggle(i.id)} />} <strong>{i.description}</strong><small>
                     {typeof i.attributes.bag_colour === "string" && <span className="bag-colour-swatch" style={{ backgroundColor: bagColour(i) }} aria-label="Custom bag colour" />}
                     Position {position}
-                  </small><small>{String(i.attributes.statutory_section ?? "")}</small></td>
+                  </small><small>{String(i.attributes.statutory_section ?? "")}</small>{typeof i.attributes.primary_catalogue_product_id==="string"&&<small>Primary supplier · {vendorNames.get(catalogueById.get(i.attributes.primary_catalogue_product_id)?.vendor_id??"")??"Catalogue link unavailable"}</small>}</td>
                   <td data-label="Item ID"><span className="item-code">{String(i.attributes.item_id || i.source_code)}</span></td>
                   <td data-label="Pack breakdown">{i.pack_description || "Not set"}</td>
                   <td data-label="10 crew">{packs(10)}</td><td data-label="20 crew">{packs(20)}</td>
@@ -350,7 +393,7 @@ export default function TemplatesPage({ data, demo, busy: commandBusy, dirty, on
                   <td data-label="Review">{isTemplateLineReviewed(i) ? "Reviewed" : templateLineIssues(i).join(", ") || "Needs review"}</td>
                   <td data-label="Actions">{locked ? <details><summary>Crew quantities</summary>
                     <small>{i.scaling === "fixed" ? "Fixed quantity" : maximum === undefined ? "Scales by crew band" : `Scales up to ${maximum} packs`}</small>
-                    {templateCrewBands.map(band => <small key={band}>{band} crew · {packs(band)} packs</small>)}
+                    {editableCrewBands.map(band => <small key={band}>{band} crew · {packs(band)} packs</small>)}
                   </details> : <div className="row-actions">
                     <button className="secondary compact" disabled={busy} onClick={() => openLine(i)}>Edit</button>
                     <button className="text-button" disabled={busy} onClick={() => {

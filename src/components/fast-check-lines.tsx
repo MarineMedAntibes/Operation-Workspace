@@ -4,7 +4,7 @@ import type { Workspace, KitCheck, CheckItem } from "@/lib/types";
 import type { Action } from "@/lib/commands";
 import { activeBatches, lineSlots, parseExpiryMonth, expiryText, type StockSlot } from "@/lib/check-workflow";
 import { checkItemsInWorkbookOrder } from "@/lib/workbook-order";
-import { quantities, keepExisting, validSupplyExpiry } from "@/lib/rules";
+import { quantities, keepExisting, validSupplyExpiry, matchesKitLine } from "@/lib/rules";
 import { DraftActions, useDraftHistory } from "./draft-history";
 import { bagColour } from "@/lib/bag-colour";
 import { useBulkLineSelection } from "./bulk-line-selection";
@@ -85,6 +85,7 @@ function Line({data,check,item,phase,busy,command,edit,serverError,onAdvance,onD
 export default function FastCheckLines(props:Props){
  const [selected,setSelected]=useState("");
  const [search,setSearch]=useState("");
+ const [bag,setBag]=useState<string|null>(null);
  const [dirty,setDirty]=useState(false);
  const bulk=useBulkLineSelection();
  const lines=checkItemsInWorkbookOrder(props.data,props.check.id);
@@ -99,15 +100,22 @@ export default function FastCheckLines(props:Props){
   groups.get(tag==="M"?"Medication":tag==="E"?"Equipment":"Unclassified")!.push(item);
  }
  const order=[...groups.values()].flat();
+ const bags=new Map<string,CheckItem[]>();
+ for(const item of lines){
+  const group=bags.get(item.location)??[];
+  group.push(item);
+  bags.set(item.location,group);
+ }
+ const bagOrder=bag===null?order:bags.get(bag)??order;
  const isComplete=(item:CheckItem)=>item.assessment_state!=="unreviewed"&&
   (props.phase==="arrival"||quantities(item,props.data.batches).outstanding===0);
- const current=order.find(item=>item.id===selected)??order.find(item=>!isComplete(item))??order[0];
- const index=order.findIndex(item=>item.id===current?.id);
+ const current=bagOrder.find(item=>item.id===selected)??bagOrder.find(item=>!isComplete(item))??bagOrder[0];
+ const index=bagOrder.findIndex(item=>item.id===current?.id);
  const currentGroup=[...groups.entries()].find(([,items])=>items.some(item=>item.id===current?.id))?.[0];
- const nextUnchecked=order.slice(index+1).find(item=>!isComplete(item))??order.slice(0,index).find(item=>!isComplete(item));
+ const nextUnchecked=bagOrder.slice(index+1).find(item=>!isComplete(item))??bagOrder.slice(0,index).find(item=>!isComplete(item));
  const complete=order.filter(isComplete).length;
- const options=order.filter(item=>[item.description,item.attributes?.item_id,item.source_code,item.location].join(" ").toLowerCase().includes(search.trim().toLowerCase()));
- const jumpOptions=options.some(item=>item.id===current?.id)||!current?options:[current,...options];
+ const searching=!!search.trim();
+ const options=(searching?order:bagOrder).filter(item=>matchesKitLine(search,item.description,item.attributes?.item_id,item.source_code,item.location));
  const navigationLocked=props.busy||dirty||bulk.running;
  const canBulkEdit=props.phase==="arrival"&&props.check.status==="assessing";
  const selectedItems=order.filter(item=>bulk.ids.includes(item.id));
@@ -129,6 +137,7 @@ export default function FastCheckLines(props:Props){
  }
  function go(item:CheckItem|undefined){
   if(!item)return;
+  if(bag!==null&&item.location!==bag)setBag(item.location);
   setSelected(item.id);
   setSearch("");
   setDirty(false);
@@ -147,13 +156,23 @@ export default function FastCheckLines(props:Props){
      {name} {items.filter(isComplete).length}/{items.length}
     </button>)}
    </div>
+   <details className="kit-bag-picker">
+    <summary>{bag===null?"Browse bags":bag||"Unassigned bag"}</summary>
+    <div className="template-actions" role="group" aria-label="Kit bags">
+     <button type="button" className={bag===null?"primary":"secondary"} disabled={navigationLocked} onClick={()=>{setBag(null);setSearch("");}}>All bags</button>
+     {[...bags].map(([location,items])=><button type="button" key={location} className={bag===location?"primary":"secondary"} aria-pressed={bag===location} disabled={navigationLocked}
+      onClick={()=>{go(items.find(item=>!isComplete(item))??items[0]);setBag(location);}}>
+      <span className="bag-colour-swatch" style={{backgroundColor:bagColour(items[0])}} aria-hidden="true" />{location||"Unassigned bag"} {items.filter(isComplete).length}/{items.length}
+     </button>)}
+    </div>
+   </details>
    <div className="guided-jump">
     <label>Find an item<input aria-label="Find kit item" placeholder="Item ID, name or bag" value={search} onChange={e=>setSearch(e.target.value)}/></label>
-    <label>Jump to item<select aria-label="Jump to item" value={current?.id??""} disabled={navigationLocked||!current}
+    <label>Jump to item<select aria-label="Jump to item" value={searching?"":current?.id??""} disabled={navigationLocked||!options.length}
      onChange={e=>go(order.find(item=>item.id===e.target.value))}>
-     {!current&&<option value="">No kit items</option>}
-     {jumpOptions.map(item=><option key={item.id} value={item.id}>
-      {isComplete(item)?"Complete":"Open"} · {String(item.attributes?.item_id||item.source_code)} · {item.description}
+     {(searching||!current)&&<option value="" disabled>{options.length?`Choose from ${options.length} results`:"No matching items"}</option>}
+     {options.map(item=><option key={item.id} value={item.id}>
+      {isComplete(item)?"Complete":"Open"} · {String(item.attributes?.item_id||item.source_code)} · {item.description} · {item.location}
      </option>)}
     </select></label>
    </div>
@@ -177,12 +196,12 @@ export default function FastCheckLines(props:Props){
    </details>}
   </div>
   {current&&<>
-   <Line key={current.id} {...props} busy={props.busy||bulk.running} item={current} onDirtyChange={setDirty} onAdvance={()=>go(order[index+1])}/>
+   <Line key={current.id} {...props} busy={props.busy||bulk.running} item={current} onDirtyChange={setDirty} onAdvance={()=>go(bagOrder[index+1])}/>
    <div className="guided-navigation" aria-label="Item navigation">
-    <button className="secondary" disabled={navigationLocked||index<=0} onClick={()=>go(order[index-1])}>Previous</button>
-    <span>Item {index+1} of {order.length}</span>
+    <button className="secondary" disabled={navigationLocked||index<=0} onClick={()=>go(bagOrder[index-1])}>Previous</button>
+    <span>Item {index+1} of {bagOrder.length}</span>
     <button className="secondary" disabled={navigationLocked||!nextUnchecked} onClick={()=>go(nextUnchecked)}>Next unchecked</button>
-    <button className="primary" disabled={navigationLocked||index>=order.length-1} onClick={()=>go(order[index+1])}>Next</button>
+    <button className="primary" disabled={navigationLocked||index>=bagOrder.length-1} onClick={()=>go(bagOrder[index+1])}>Next</button>
    </div>
    {dirty&&<p className="guided-save-hint" role="status">Wait for autosave or save the current item before moving on.</p>}
   </>}
