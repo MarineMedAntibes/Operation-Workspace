@@ -239,8 +239,17 @@ export default function WorkspaceApp({ initial, demo }: { initial: Workspace; de
     });
   });
 
-  function CheckRows({ rows }: { rows: KitCheck[] }) {
-    return <div className="table-wrap"><table><thead><tr><th>Vessel / client</th><th>Kit</th><th>Check date</th><th>Stage</th><th /></tr></thead><tbody>{rows.map((c) => <tr key={c.id} onClick={() => openCheck(c)}><td><button className="text-button" onClick={() => openCheck(c)}>{vesselName(c.vessel_id)}</button><small>{clientName(c.client_id)}</small></td><td>{data.kit_templates.find((t) => t.id === c.template_id)?.category}<small>{c.job_type}</small></td><td>{shortDate(c.check_date)}</td><td><span className={`badge ${c.status}`}>{c.attributes?.archived_at ? "Archived" : statusLabel[c.status]}</span>{c.attributes?.review_required ? <small>Import review required</small> : null}</td><td><ChevronRight size={16} /></td></tr>)}</tbody></table>{rows.length === 0 && <div className="empty"><ClipboardCheck /><h3>No checks here yet</h3><p>Start a check to generate its assessment list.</p><button className="primary" onClick={newCheck}>Start a kit check</button></div>}</div>;
+  function archiveButton(row: KitCheck) {
+    return <button type="button" className="primary" disabled={busy} onClick={event => {
+      event.stopPropagation();
+      if (window.confirm(`Archive the ${shortDate(row.check_date)} kit check for ${vesselName(row.vessel_id)}? You can restore it from the kit-check list.`)) {
+        void command("archive_kit_check", { check_id: row.id });
+      }
+    }}>Archive check</button>;
+  }
+
+  function CheckRows({ rows, showActions = false }: { rows: KitCheck[]; showActions?: boolean }) {
+    return <div className="table-wrap"><table><thead><tr><th>Vessel / client</th><th>Kit</th><th>Check date</th><th>Stage</th><th>{showActions ? "Actions" : ""}</th></tr></thead><tbody>{rows.map((c) => <tr key={c.id} onClick={() => openCheck(c)}><td><button className="text-button" onClick={() => openCheck(c)}>{vesselName(c.vessel_id)}</button><small>{clientName(c.client_id)}</small></td><td>{data.kit_templates.find((t) => t.id === c.template_id)?.category}<small>{c.job_type}</small></td><td>{shortDate(c.check_date)}</td><td><span className={`badge ${c.status}`}>{c.attributes?.archived_at ? "Archived" : statusLabel[c.status]}</span>{c.attributes?.review_required ? <small>Import review required</small> : null}</td><td className="check-row-actions">{showActions && !c.attributes?.archived_at ? archiveButton(c) : <ChevronRight size={16} />}</td></tr>)}</tbody></table>{rows.length === 0 && <div className="empty"><ClipboardCheck /><h3>No checks here yet</h3><p>Start a check to generate its assessment list.</p><button className="primary" onClick={newCheck}>Start a kit check</button></div>}</div>;
   }
 
   const staffName = data.staff_profile?.name ?? "Staff workspace";
@@ -251,7 +260,7 @@ export default function WorkspaceApp({ initial, demo }: { initial: Workspace; de
     <div className="main-shell"><header className="topbar"><div><span className="breadcrumb">Workspace</span><ChevronRight size={14} /><span>{page}</span></div><div className="topbar-account"><span className="top-status"><span className="online-dot" />{demo ? "Local preview" : "Staff workspace"}</span>{signOutButton}</div></header>
       {demo && <div className="demo-banner"><Compass size={16} /><span>Fictional preview · 6 example checks across assessment, approval, packing and completion. Changes stay in this browser session.</span><button onClick={() => { sessionStorage.removeItem(DEMO_STORAGE_KEY); location.reload(); }}>Reset preview</button></div>}
       <main className="content">
-        <div className="page-heading"><div><span className="eyebrow">{check ? "KIT CHECK" : "MARINE MEDICAL ANTIBES"}</span><h1>{check ? vesselName(check.vessel_id) : page === "Overview" ? "Your operations, at a glance." : page}</h1><p>{check ? `${clientName(check.client_id)} · ${shortDate(check.check_date)} · ${check.crew} crew` : page === "Overview" ? "A clear view of the vessels and kits in your care." : ({ "Kit checks": "From first assessment to a fully replenished kit.", Clients: "The people and companies behind every vessel.", Vessels: "Every vessel, connected to its client and check history.", Vendors: "Your supplier network, in one place.", Catalogue: "Supplier products, pack sizes and reference prices.", Finance: "Track quotes, invoices and payments across kit checks.", "iPaidThat history": "Find historical documents and review imported client contacts.", Templates: "Review kit requirements and publish new versions.", "Import review": "Source files needing review, supporting documents and older revisions.", "Staff workspace": "Your account and quick access to daily work.", Forecast: "Plan next year's replacements from recorded kit contents." } as Record<string, string>)[page]}</p></div>{check ? <button className="secondary" onClick={() => { setSelected(null); setSearch(""); }}>← All checks</button> : page === "Clients" && !demo ? <button className="primary" onClick={() => navigate("iPaidThat history")}>Import iPaidThat workbook</button> : page !== "iPaidThat history" && <button className="primary" onClick={newCheck}><Plus size={17} />New kit check</button>}</div>
+        <div className="page-heading"><div><span className="eyebrow">{check ? "KIT CHECK" : "MARINE MEDICAL ANTIBES"}</span><h1>{check ? vesselName(check.vessel_id) : page === "Overview" ? "Your operations, at a glance." : page}</h1><p>{check ? `${clientName(check.client_id)} · ${shortDate(check.check_date)} · ${check.crew} crew` : page === "Overview" ? "A clear view of the vessels and kits in your care." : ({ "Kit checks": "From first assessment to a fully replenished kit.", Clients: "The people and companies behind every vessel.", Vessels: "Every vessel, connected to its client and check history.", Vendors: "Your supplier network, in one place.", Catalogue: "Supplier products, pack sizes and reference prices.", Finance: "Track quotes, invoices and payments across kit checks.", "iPaidThat history": "Find historical documents and review imported client contacts.", Templates: "Review kit requirements and publish new versions.", "Import review": "Source files needing review, supporting documents and older revisions.", "Staff workspace": "Your account and quick access to daily work.", Forecast: "Plan next year's replacements from recorded kit contents." } as Record<string, string>)[page]}</p></div>{check ? <div className="check-heading-actions"><button className="secondary" onClick={() => { setSelected(null); setSearch(""); }}>← All checks</button>{!archivedCheck && archiveButton(check)}</div> : page === "Clients" && !demo ? <button className="primary" onClick={() => navigate("iPaidThat history")}>Import iPaidThat workbook</button> : page !== "iPaidThat history" && <button className="primary" onClick={newCheck}><Plus size={17} />New kit check</button>}</div>
         {error && !modal && <div className="error" role="alert">{error}</div>}{notice && <div className="notice" role="status"><Check size={16} />{notice}</div>}
 
         {page === "Staff workspace" && <section className="panel">
@@ -272,25 +281,23 @@ export default function WorkspaceApp({ initial, demo }: { initial: Workspace; de
           <div className="planning-strip"><TrendingUp /><div><h3>Next season starts with what you pack today.</h3><p>Completed kit contents feed your monthly replacement forecast.</p></div><button className="text-button" onClick={() => navigate("Forecast")}>Open forecast <ArrowRight size={16} /></button></div>
         </>}
 
-        {page === "Kit checks" && !check && <section className="panel"><Toolbar search={search} setSearch={setSearch} placeholder="Search vessel or client…" action={<label className="checkbox-label"><input type="checkbox" checked={showArchivedChecks} onChange={event => setShowArchivedChecks(event.target.checked)} />Show archived checks</label>} /><CheckRows rows={sortedChecks.filter((c) => (showArchivedChecks || !c.attributes?.archived_at) && matches(`${vesselName(c.vessel_id)} ${clientName(c.client_id)} ${statusLabel[c.status]}`))} /></section>}
+        {page === "Kit checks" && !check && <section className="panel"><Toolbar search={search} setSearch={setSearch} placeholder="Search vessel or client…" action={<label className="checkbox-label"><input type="checkbox" checked={showArchivedChecks} onChange={event => setShowArchivedChecks(event.target.checked)} />Show archived checks</label>} /><CheckRows showActions rows={sortedChecks.filter((c) => (showArchivedChecks || !c.attributes?.archived_at) && matches(`${vesselName(c.vessel_id)} ${clientName(c.client_id)} ${statusLabel[c.status]}`))} /></section>}
 
         {check && <>
           {!archivedCheck && <ImportReview check={check} busy={busy} onReview={() => setModal({ title: "Record review of imported workbook", action: "acknowledge_import_review", fixed: { check_id: check.id }, fields: [{ name: "reason", label: "What was checked / remaining actions" }] })} />}<div className="check-summary"><div><span className={`badge ${check.status}`}>{statusLabel[check.status]}</span><span>{data.kit_templates.find((t) => t.id === check.template_id)?.name}</span><span>Coverage until {shortDate(check.valid_until)}</span></div><small>Template and item prices are retained on this check.</small></div>
-          <div className="check-summary">
+          {(archivedCheck || canDeleteKitCheck(data, check)) && <div className="check-summary">
             <div>
               {archivedCheck ? <>
                 <span className="badge">Archived</span>
                 <button className="secondary" disabled={busy} onClick={() => void command("restore_kit_check", { check_id: check.id })}>Restore check</button>
-              </> : <button className="secondary" disabled={busy} onClick={() => {
-                if (window.confirm("Archive this kit check? You can restore it from the kit-check list.")) void command("archive_kit_check", { check_id: check.id });
-              }}>Archive check</button>}
+              </> : null}
               {canDeleteKitCheck(data, check) && <button className="secondary" disabled={busy} onClick={async () => {
                 if (!window.confirm("Permanently delete this empty kit check and its generated item list? This cannot be undone.")) return;
                 if (await command("delete_kit_check", { check_id: check.id })) setSelected(null);
               }}>Delete empty check</button>}
             </div>
             {archivedCheck && <p>Restore this check to reopen its workflow.</p>}
-          </div>
+          </div>}
           {!archivedCheck && <CheckWorkspace data={data} check={check} busy={busy} command={command} tab={tab} setTab={setTab} edit={editCheckItem} demo={demo} serverError={error} />}
         </>}
 

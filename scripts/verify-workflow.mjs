@@ -141,6 +141,12 @@ try{
  await archivedRow.getByRole("button",{name:"Northern Light",exact:true}).click();
  await page.getByRole("button",{name:"Restore check",exact:true}).click();
  await expect(page.getByRole("button",{name:"Archive check",exact:true})).toBeVisible();
+ await page.getByRole("button",{name:/All checks/}).click();
+ const draftRow=page.getByRole("row").filter({hasText:"Northern Light"}).filter({hasText:"Assessment"});
+ await draftRow.getByRole("button",{name:"Archive check",exact:true}).click();
+ await expect(page.getByLabel("Show archived checks")).toBeVisible();
+ await archivedRow.getByRole("button",{name:"Northern Light",exact:true}).click();
+ await page.getByRole("button",{name:"Restore check",exact:true}).click();
  await page.getByRole("button",{name:"Delete empty check",exact:true}).click();
  await expect(page.getByRole("button",{name:/All checks/})).toHaveCount(0);
  await expect(page.getByRole("button",{name:"Northern Light",exact:true})).toHaveCount(1);

@@ -164,3 +164,11 @@ dialog .draft-controls { padding: 14px 25px 0; }
 }
 .check-attachment-field input { width: 100%; }
 .check-attachment-field ul { margin: 0; overflow-wrap: anywhere; }
+
+.check-heading-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: .5rem;
+}
+.check-row-actions { text-align: right; }
