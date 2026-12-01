@@ -10,10 +10,22 @@ export async function POST(request: Request) {
   const sameOrigin = origin && (origin === new URL(request.url).origin ||
     (request.headers.get("sec-fetch-site") === "same-origin" && /^https?:\/\//.test(origin)));
   if (!sameOrigin) return NextResponse.json({ error: "Invalid request origin." }, { status: 403 });
+  const timings: string[] = [];
+  async function timed<T>(name: string, operation: () => PromiseLike<T>): Promise<T> {
+    const start = performance.now();
+    try { return await operation(); }
+    finally { timings.push(`${name};dur=${(performance.now() - start).toFixed(1)}`); }
+  }
+  function saved(data: unknown) {
+    return NextResponse.json(data, { headers: {
+      "Cache-Control": "no-store",
+      "Server-Timing": timings.join(", "),
+    } });
+  }
   try {
     const command = parseCommand(await request.json());
     const db = await supabase();
-    const { data: { user } } = await db.auth.getUser();
+    const { data: { user } } = await timed("auth", () => db.auth.getUser());
     if (!user) return NextResponse.json({ error: "Sign in required." }, { status: 401 });
     if (["archive_kit_check", "restore_kit_check", "delete_kit_check"].includes(command.action)) {
       const { error } = await db.rpc("manage_kit_check", command);
@@ -47,16 +59,17 @@ export async function POST(request: Request) {
     const cappedLine = command.action === "save_template_item" && "attributes" in command.payload &&
       command.payload.attributes && Object.hasOwn(command.payload.attributes, "maximum_packs");
     const reorderedLine = command.action === "save_template_item" && "line_order" in command.payload && command.payload.line_order;
-    const profiledLine = command.action === "save_template_item" && "attributes" in command.payload &&
-      typeof command.payload.attributes === "object" && command.payload.attributes !== null &&
-      (Object.hasOwn(command.payload.attributes, "crew_packs") || Object.hasOwn(command.payload.attributes, "primary_catalogue_product_id"));
-    const { error } = profiledLine
-      ? await db.rpc("save_profiled_template_item", { payload: command.payload })
+    const lineAttributes = command.action === "save_template_item" && "attributes" in command.payload
+      ? command.payload.attributes : undefined;
+    const profiledLine = typeof lineAttributes === "object" && lineAttributes !== null &&
+      ["crew_packs", "primary_catalogue_product_id", "primary_supplier_id"].some(key => Object.hasOwn(lineAttributes, key));
+    const { error } = await timed("write", () => profiledLine
+      ? db.rpc("save_profiled_template_item", { payload: command.payload })
       : reorderedLine
-      ? await db.rpc("save_reordered_template_item", { payload: command.payload })
+      ? db.rpc("save_reordered_template_item", { payload: command.payload })
       : cappedLine
-      ? await db.rpc("save_capped_template_item", { payload: command.payload })
-      : await db.rpc(catalogueCommand ? "workspace_catalogue_command" : directoryCommand ? "workspace_directory_command" : "workspace_command", command);
+      ? db.rpc("save_capped_template_item", { payload: command.payload })
+      : db.rpc(catalogueCommand ? "workspace_catalogue_command" : directoryCommand ? "workspace_directory_command" : "workspace_command", command));
     if (catalogueCommand && error?.code === "PGRST202") {
       return NextResponse.json({ error: "Apply the catalogue item codes migration in Supabase before saving links." }, { status: 503 });
     }
@@ -73,6 +86,31 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Apply the directory edits migration in Supabase before saving this change." }, { status: 503 });
     }
     if (error) return NextResponse.json({ error: error.message }, { status: 400 });
+    if (command.action === "save_template_item") {
+      const { template_id, item_id, source_code, share_price } = command.payload as {
+        template_id: string; item_id?: string; source_code: string; share_price?: boolean;
+      };
+      if (!share_price && request.headers.get("X-Workspace-Partial") === "template_lines") {
+        if (reorderedLine) {
+          const items = await timed("refresh_template", async () => {
+            const rows = [];
+            for (let offset = 0; ; offset += 500) {
+              const { data, error: refreshError } = await db.from("template_items").select("*")
+                .eq("template_id", template_id).order("id").range(offset, offset + 499);
+              if (refreshError) throw new Error("Saved, but the template could not refresh. Reload Templates before editing again.");
+              rows.push(...data);
+              if (data.length < 500) return rows;
+            }
+          });
+          return saved({ partial: "template_snapshot", template_id, items });
+        }
+        const query = db.from("template_items").select("*").eq("template_id", template_id);
+        const { data: item, error: refreshError } = await timed("refresh_line", () =>
+          (item_id ? query.eq("id", item_id) : query.eq("source_code", source_code)).single());
+        if (refreshError || !item) throw new Error("Saved, but the line could not refresh. Reload Templates before editing again.");
+        return saved({ partial: "template_lines", ids: [item.id], items: [item] });
+      }
+    }
     if(command.action==="save_line_slots"&&request.headers.get("X-Workspace-Partial")==="line"){
       const {item_id}=command.payload as {item_id:string};
       const [{data:item,error:itemError},{data:batches,error:batchError}]=await Promise.all([
@@ -82,7 +120,7 @@ export async function POST(request: Request) {
       if(itemError||batchError)throw new Error("Saved, but this line could not refresh. Reload before editing again.");
       return NextResponse.json({partial:"line",item,batches},{headers:{"Cache-Control":"no-store"}});
     }
-    return NextResponse.json(await loadWorkspace({ db, user }), { headers: { "Cache-Control": "no-store" } });
+    return saved(await timed("refresh_workspace", () => loadWorkspace({ db, user })));
   } catch (error) {
     return NextResponse.json({ error: error instanceof ZodError ? error.issues[0]?.message : error instanceof Error ? error.message : "Unable to save." }, { status: 400 });
   }

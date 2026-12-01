@@ -217,3 +217,31 @@ dialog .draft-controls { padding: 14px 25px 0; }
   grid-template-columns: repeat(auto-fit,minmax(85px,1fr));
   gap: .5rem;
 }
+.template-line-dialog {
+  width: min(1040px,calc(100vw - 24px));
+  max-height: 90dvh;
+}
+.template-editor-heading,
+.template-editor-footer {
+  position: sticky;
+  z-index: 1;
+  background: white;
+}
+.template-editor-heading {
+  top: 0;
+  padding: 1rem 1.5rem;
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 1rem;
+  border-bottom: 1px solid var(--line);
+}
+.template-editor-heading p { margin-top: .35rem; color: var(--muted); }
+.template-line-dialog .template-form { border: 0; }
+.template-editor-footer {
+  bottom: 0;
+  grid-column: 1 / -1;
+  padding: .75rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}

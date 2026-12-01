@@ -103,23 +103,41 @@ export default function WorkspaceApp({ initial, demo }: { initial: Workspace; de
     setBusy(true); setError(""); setNotice("");
     try {
       let next: Workspace;
+      let saveSeconds: string | undefined;
       const current = latestCommandData.current;
       if (demo) {
         next = applyDemoCommand(current, { action, payload });
         sessionStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify(next));
       } else {
-        const response = await fetch("/api/workspace", { method: "POST", headers: { "Content-Type": "application/json", ...(action === "save_line_slots" ? {"X-Workspace-Partial":"line"} : {}) }, body: JSON.stringify({ action, payload }) });
+        const partial = action === "save_line_slots" ? "line" : action === "save_template_item" ? "template_lines" : undefined;
+        const started = performance.now();
+        const response = await fetch("/api/workspace", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...(partial ? { "X-Workspace-Partial": partial } : {}) },
+          body: JSON.stringify({ action, payload }),
+        });
         const result = await response.json();
         if (!response.ok) throw new Error(result.error ?? "Unable to save.");
+        if (action === "save_template_item") saveSeconds = ((performance.now() - started) / 1000).toFixed(2);
         if (result.partial === "line") {
           next = { ...current, check_items: current.check_items.map(item => item.id === result.item.id ? result.item : item), batches: [...current.batches.filter(batch => batch.check_item_id !== result.item.id), ...result.batches] };
         } else if (result.partial === "template_lines") {
           const changed = new Set<string>(result.ids);
-          next = { ...current, template_items: [...current.template_items.filter(item => !changed.has(item.id)), ...result.items] };
+          const returned = new Map<string, Workspace["template_items"][number]>(result.items.map((item: Workspace["template_items"][number]) => [item.id, item]));
+          const existing = new Set(current.template_items.map(item => item.id));
+          next = { ...current, template_items: [
+            ...current.template_items.flatMap(item => changed.has(item.id) ? returned.get(item.id) ?? [] : item),
+            ...[...returned.values()].filter(item => !existing.has(item.id)),
+          ] };
+        } else if (result.partial === "template_snapshot") {
+          next = { ...current, template_items: [
+            ...current.template_items.filter(item => item.template_id !== result.template_id),
+            ...result.items,
+          ] };
         } else next = result;
       }
       latestCommandData.current = next;
-      setData(next); setModal(null); setNotice("Changes saved.");
+      setData(next); setModal(null); setNotice(saveSeconds ? `Changes saved in ${saveSeconds}s.` : "Changes saved.");
       if (action === "update_vessel" && modal?.resumeCheck) openKitCheck(next, modal.resumeCheck);
       if (action === "create_check") {
         const created = next.kit_checks.find((c) => !data.kit_checks.some((old) => old.id === c.id));

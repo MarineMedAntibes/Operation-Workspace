@@ -36,11 +36,17 @@ export default function TemplatesPage({ data, demo, busy: commandBusy, dirty, on
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<TemplateItem | "new" | null>(null);
   const editHeading = useRef<HTMLHeadingElement>(null);
+  const editDialog = useRef<HTMLDialogElement>(null);
+  const [supplierChoice,setSupplierChoice] = useState<string>();
   const [preview, setPreview] = useState<{ line: TemplateItem | "new"; quantity: string; scaling: TemplateItem["scaling"]; itemId: string; pack: string; maximum: string }>();
   const [pendingDraft, setPendingDraft] = useState<{ framework: string; category: string; version: string } | null>(null);
   useEffect(() => {
     setPreview(undefined);
-    if (editing) editHeading.current?.focus();
+    setSupplierChoice(undefined);
+    if (editing && editDialog.current) {
+      if (!editDialog.current.open) editDialog.current.showModal();
+      editHeading.current?.focus();
+    }
   }, [editing]);
   useEffect(() => {
     if (!pendingDraft) return;
@@ -113,6 +119,11 @@ export default function TemplatesPage({ data, demo, busy: commandBusy, dirty, on
   const importedMatches = new Set(supplierProducts.filter(product => String(product.attributes?.matched_item_ids ?? "")
     .split(/[;,|\n]+/).some(code => supplierCodes.includes(catalogueCodeKey(code)))).map(product => product.id));
   const linkedProductId = String(editedLine?.attributes.primary_catalogue_product_id ?? "");
+  const savedSupplierId = String(editedLine?.attributes.primary_supplier_id ?? catalogueById.get(linkedProductId)?.vendor_id ?? "");
+  const supplierId = supplierChoice ?? savedSupplierId;
+  const importedSupplierNotes = [...new Set(supplierProducts.filter(product => importedMatches.has(product.id))
+    .map(product => String(product.attributes?.preferred_supplier ?? "").trim()).filter(Boolean))];
+  const importedSupplierNames = new Set(importedSupplierNotes.map(note => catalogueCodeKey(note.replace(/\s+20\d{2}$/,""))));
   const itemKey = templatePriceKey(preview?.line === editing ? preview?.itemId : editedLine?.attributes.item_id);
   const packKey = templatePriceKey(preview?.line === editing ? preview?.pack : editedLine?.pack_description);
   const sharedPrice = data.template_sell_prices?.find(price => price.item_key === itemKey && price.pack_key === packKey);
@@ -190,7 +201,15 @@ export default function TemplatesPage({ data, demo, busy: commandBusy, dirty, on
     delete attrs.crew_packs;
     if (Object.keys(crewPacks).length) attrs.crew_packs = crewPacks;
     delete attrs.primary_catalogue_product_id;
+    delete attrs.primary_supplier_id;
+    const supplier = String(form.get("primary_supplier_id") ?? "");
     const supplierProduct = String(form.get("primary_catalogue_product_id") ?? "");
+    if (supplierProduct && catalogueById.get(supplierProduct)?.vendor_id !== supplier &&
+      !(supplier === savedSupplierId && supplierProduct === linkedProductId && !catalogueById.has(supplierProduct))) {
+      setEditError("Choose a catalogue product from the selected supplier, or leave the product blank.");
+      return;
+    }
+    if (supplier) attrs.primary_supplier_id = supplier;
     if (supplierProduct) attrs.primary_catalogue_product_id = supplierProduct;
     delete attrs.maximum_packs;
     if (maximum !== "") {
@@ -289,12 +308,22 @@ export default function TemplatesPage({ data, demo, busy: commandBusy, dirty, on
           {typeof lines[0]?.attributes.regulation_basis === "string" && <p>{lines[0].attributes.regulation_basis}</p>}
         </details>
         {lastSaved && <p className="template-save-status" role="status">Saved {lastSaved}</p>}
-        {editing && <DraftForm busy={busy} key={editing === "new" ? "new" : editing.id} className="template-form" onDirtyChange={onDirtyChange} onDraftChange={element => {
+        {editing && <dialog ref={editDialog} className="template-line-dialog" aria-labelledby="template-line-editor-title" onCancel={event => {
+          event.preventDefault(); openLine(null);
+        }}>
+        <div className="template-editor-heading">
+          <div>
+            <h2 id="template-line-editor-title" ref={editHeading} tabIndex={-1}>{editing === "new" ? "Add a template line" : editing.description}</h2>
+            <p>{templateLabel(template)}{editedLine && <> · <span className="item-code">{String(editedLine.attributes.item_id || editedLine.source_code)}</span> · {editedLine.location || "Unassigned bag"}</>}</p>
+          </div>
+          <button type="button" className="secondary" disabled={busy} onClick={() => openLine(null)}>Close editor</button>
+        </div>
+        <DraftForm busy={busy} key={editing === "new" ? "new" : editing.id} className="template-form" onDirtyChange={onDirtyChange} onDraftChange={element => {
           const form = new FormData(element);
+          setSupplierChoice(String(form.get("primary_supplier_id") ?? ""));
           const maximum = element.elements.namedItem("maximum_packs") as HTMLInputElement | null;
           setPreview({ line: editing, quantity: String(form.get("baseline_packs") ?? ""), scaling: form.get("scaling") === "band" ? "band" : "fixed", itemId: String(form.get("item_id") ?? ""), pack: String(form.get("pack_description") ?? ""), maximum: maximum?.value ?? "" });
         }} onSubmit={(e) => { e.preventDefault(); void save(new FormData(e.currentTarget), (e.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "next"); }}>
-          <h2 ref={editHeading} tabIndex={-1}>{editing === "new" ? "Add a template line" : `Review ${editing.description}`}</h2>
           <fieldset className="template-edit-section"><legend>Line information</legend>
           {field("source_code", "Unique line key (Item ID | bag)", editing === "new" ? "" : editing.source_code, "text", true)}
           {field("item_id", "Original Item ID", editing === "new" ? "" : editing.attributes.item_id)}
@@ -311,14 +340,24 @@ export default function TemplatesPage({ data, demo, busy: commandBusy, dirty, on
             <label className="checkbox-label"><input type="checkbox" name="share_price" disabled={!itemKey || !packKey} />Update shared price</label>
             <small>{sharedPrice ? `Current shared price ${packPrice.format(sharedPrice.unit_price)} per pack. ` : ""}Applies to the same Item ID and pack breakdown in editable drafts. {matchingDraftLines ? `${matchingDraftLines} other draft lines match.` : ""}</small>
           </div>}
-          <label>Primary supplier catalogue product<select name="primary_catalogue_product_id" defaultValue={linkedProductId}>
+          <label>Primary supplier<select name="primary_supplier_id" aria-label="Primary supplier" defaultValue={savedSupplierId} onChange={event => {
+            const product = event.currentTarget.form?.elements.namedItem("primary_catalogue_product_id") as HTMLSelectElement | null;
+            if (product) product.value = "";
+          }}>
             <option value="">No primary supplier assigned</option>
+            {savedSupplierId&&!vendorNames.has(savedSupplierId)&&<option value={savedSupplierId}>Previously linked supplier (unavailable)</option>}
+            {[...data.vendors].sort((a,b)=>Number(importedSupplierNames.has(catalogueCodeKey(b.name)))-
+              Number(importedSupplierNames.has(catalogueCodeKey(a.name)))||a.name.localeCompare(b.name)).map(vendor=>
+              <option key={vendor.id} value={vendor.id}>{vendor.name}{importedSupplierNames.has(catalogueCodeKey(vendor.name))?" (workbook match)":""}</option>)}
+          </select></label>
+          <label>Matched catalogue product (optional)<select name="primary_catalogue_product_id" aria-label="Matched catalogue product" disabled={!supplierId} defaultValue={linkedProductId}>
+            <option value="">{supplierId ? "No product linked" : "Choose a primary supplier first"}</option>
             {linkedProductId&&!supplierProducts.some(product=>product.id===linkedProductId)&&<option value={linkedProductId}>Previously linked catalogue product (unavailable)</option>}
             {[...supplierProducts].sort((a,b)=>Number(preferredProducts.has(b.id))-Number(preferredProducts.has(a.id))||Number(importedMatches.has(b.id))-Number(importedMatches.has(a.id))||
               (vendorNames.get(a.vendor_id??"")??"").localeCompare(vendorNames.get(b.vendor_id??"")??"")||a.description.localeCompare(b.description)).map(product=>
-              <option key={product.id} value={product.id}>{preferredProducts.has(product.id)?"Preferred code match · ":importedMatches.has(product.id)?"Imported Item ID match · ":""}{vendorNames.get(product.vendor_id??"")??"Supplier"} · {product.description}{catalogueItemId(product)||product.sku?` · ${catalogueItemId(product)||product.sku}`:""}{product.pack_description?` · ${product.pack_description}`:""}</option>)}
+              <option key={product.id} value={product.id} hidden={product.vendor_id!==supplierId} disabled={product.vendor_id!==supplierId}>{preferredProducts.has(product.id)?"Preferred code match · ":importedMatches.has(product.id)?"Imported Item ID match · ":""}{product.description}{catalogueItemId(product)||product.sku?` · ${catalogueItemId(product)||product.sku}`:""}{product.pack_description?` · ${product.pack_description}`:""}</option>)}
           </select></label>
-          <small>The linked catalogue product identifies the supplier for this line.</small>
+          {importedSupplierNotes.length>0&&<small>Workbook supplier notes for this Item ID: {importedSupplierNotes.join(" · ")}</small>}
           </fieldset><fieldset className="template-edit-section"><legend>Line tags and notes</legend>
           {editing !== "new" && editing.attributes.source_arrival_row != null && <p>Source workbook arrival row {String(editing.attributes.source_arrival_row)}</p>}
           {["dose_route", "uses", "side_effects", "statutory_section", "notes"].map((key) => field(key, key.replaceAll("_", " "), editing === "new" ? "" : editing.attributes[key]))}
@@ -338,8 +377,8 @@ export default function TemplatesPage({ data, demo, busy: commandBusy, dirty, on
           </fieldset>
           <label className="checkbox-label"><input type="checkbox" name="price_quantity_reviewed" />I verified the sell price per pack, pack breakdown and crew quantities for this line.</label>
           {(editError || (saveFailed && serverError)) && <div role="alert" className="error">{editError || serverError}</div>}
-          <div className="template-actions"><button className="primary" disabled={busy}>Save line</button><button className="secondary" value="next" disabled={busy}>Save and review next</button></div><button className="secondary" type="button" onClick={() => openLine(null)}>Cancel</button>
-        </DraftForm>}
+          <div className="template-actions template-editor-footer"><button className="primary" disabled={busy}>Save line</button><button className="secondary" value="next" disabled={busy}>Save and review next</button><button className="secondary" type="button" onClick={() => openLine(null)}>Cancel</button></div>
+        </DraftForm></dialog>}
         <div className="toolbar template-line-filters">
           <input aria-label="Search template lines" placeholder="Find item, bag or code…" value={search} onChange={(e) => {
             setSearch(e.target.value);
@@ -385,7 +424,7 @@ export default function TemplatesPage({ data, demo, busy: commandBusy, dirty, on
                   <td data-label="Item">{!locked && <input type="checkbox" aria-label={`Select ${i.description}`} disabled={busy} checked={bulk.ids.includes(i.id)} onChange={() => bulk.toggle(i.id)} />} <strong>{i.description}</strong><small>
                     {typeof i.attributes.bag_colour === "string" && <span className="bag-colour-swatch" style={{ backgroundColor: bagColour(i) }} aria-label="Custom bag colour" />}
                     Position {position}
-                  </small><small>{String(i.attributes.statutory_section ?? "")}</small>{typeof i.attributes.primary_catalogue_product_id==="string"&&<small>Primary supplier · {vendorNames.get(catalogueById.get(i.attributes.primary_catalogue_product_id)?.vendor_id??"")??"Catalogue link unavailable"}</small>}</td>
+                  </small><small>{String(i.attributes.statutory_section ?? "")}</small>{(typeof i.attributes.primary_supplier_id==="string"||typeof i.attributes.primary_catalogue_product_id==="string")&&<small>Primary supplier · {vendorNames.get(String(i.attributes.primary_supplier_id??catalogueById.get(String(i.attributes.primary_catalogue_product_id))?.vendor_id??""))??"Supplier unavailable"}</small>}</td>
                   <td data-label="Item ID"><span className="item-code">{String(i.attributes.item_id || i.source_code)}</span></td>
                   <td data-label="Pack breakdown">{i.pack_description || "Not set"}</td>
                   <td data-label="10 crew">{packs(10)}</td><td data-label="20 crew">{packs(20)}</td>

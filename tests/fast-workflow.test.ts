@@ -78,6 +78,13 @@ test("three-slot saves are atomic, preserve correction history and reject stale 
   const replacementLine=await id("insert into public.template_items(template_id,source_code,description,baseline_packs,scaling,unit_price,attributes) values ($1,'NEW','Replacement item',2,'band',5,'{\"maximum_packs\":3,\"crew_packs\":{\"10\":4,\"50\":7}}') returning id",[replacement]);
   await assert.rejects(()=>db.query("update public.template_items set attributes=attributes || '{\"crew_packs\":{\"30\":1.5}}' where id=$1",[replacementLine]),/whole-pack quantities/);
   await assert.rejects(()=>db.query("update public.template_items set attributes=attributes || '{\"primary_catalogue_product_id\":\"missing\"}' where id=$1",[replacementLine]),/catalogue product with a supplier/);
+  const supplier=await id("insert into public.vendors(name) values('Supplier A') returning id");
+  const otherSupplier=await id("insert into public.vendors(name) values('Supplier B') returning id");
+  const product=await id("insert into public.vendor_products(vendor_id,description) values($1,'Supplier product') returning id",[supplier]);
+  const assignSupplier=(attrs:object)=>db.query("update public.template_items set attributes=attributes || $2::jsonb where id=$1",[replacementLine,JSON.stringify(attrs)]);
+  await assignSupplier({primary_supplier_id:supplier});
+  await assert.rejects(()=>assignSupplier({primary_supplier_id:otherSupplier,primary_catalogue_product_id:product}),/product from the selected supplier/);
+  await assignSupplier({primary_catalogue_product_id:product});
   await db.exec("set role authenticated");
   const draft=await id("select public.workspace_command('create_check',$1::jsonb) as id",[JSON.stringify({vessel_id:vessel,template_id:template,check_date:"2026-11-20",job_type:"Routine Refill"})]);
   const change=(checkId:string)=>db.query("select public.change_check_template($1::jsonb)",[JSON.stringify({check_id:checkId,expected_template_id:template,template_id:replacement})]);
