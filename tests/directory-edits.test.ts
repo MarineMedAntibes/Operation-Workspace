@@ -1,3 +1,4 @@
+import { installStorageFixture } from "./storage-fixture";
 import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 import test from "node:test";
@@ -11,6 +12,7 @@ test("staff can edit directory records and link a new contact atomically", async
       create table auth.users(id uuid primary key);
       create function auth.uid() returns uuid language sql stable as $$
         select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;`);
+    await installStorageFixture(db);
     const migrations = new URL("../supabase/migrations/", import.meta.url);
     for (const name of (await readdir(migrations)).filter(name => name.endsWith(".sql")).sort()) {
       await db.exec(await readFile(new URL(name, migrations), "utf8"));

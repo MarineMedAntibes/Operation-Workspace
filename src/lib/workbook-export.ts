@@ -120,7 +120,7 @@ export async function buildWorkbookExport({ data, checkId }: { data: Workspace; 
     set("1.CONFIG", `C${row}`, typeof item.present === "boolean" ? item.present ? "Yes" : "No" : String(item.present ?? ""));
     set("1.CONFIG", `D${row}`, String(item.model_serial ?? item.model ?? ""));
     set("1.CONFIG", `E${row}`, excelDate(typeof item.expiry === "string" ? item.expiry : null));
-    set("1.CONFIG", `F${row}`, excelDate(typeof item.hydrotest === "string" ? item.hydrotest || null : null));
+    set("1.CONFIG", `F${row}`, excelDate(index > 0 && typeof item.hydrotest === "string" ? item.hydrotest || null : null));
   }
   set("1.CONFIG", "B49", "DRAFT APP EXPORT - review in Excel before sharing. No certificate has been issued or signed.");
   set("7.CERTIFICATE", "A8", "DRAFT CERTIFICATE OF CONFORMITY - NOT ISSUED");

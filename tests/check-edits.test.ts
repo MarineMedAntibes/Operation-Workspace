@@ -1,3 +1,4 @@
+import { installStorageFixture } from "./storage-fixture";
 import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 import test from "node:test";
@@ -13,6 +14,7 @@ test("per-check substitutes preserve master requirements, audit reasons and appr
       create table auth.users(id uuid primary key);
       create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $$;
       grant usage on schema auth to authenticated; grant execute on function auth.uid() to authenticated;`);
+    await installStorageFixture(db);
     const dir = new URL("../supabase/migrations/", import.meta.url);
     for (const name of (await readdir(dir)).filter(n => n.endsWith(".sql")).sort()) await db.exec(await readFile(new URL(name, dir), "utf8"));
     const staff = "00000000-0000-0000-0000-000000000001";

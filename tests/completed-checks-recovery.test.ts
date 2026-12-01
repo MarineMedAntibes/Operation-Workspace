@@ -1,3 +1,4 @@
+import { installStorageFixture } from "./storage-fixture";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { readFile, readdir } from "node:fs/promises";
@@ -13,6 +14,7 @@ test("Andiamo recovery creates missing source before check and safely reruns", {
       create table auth.users(id uuid primary key);
       create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $$;
       grant usage on schema auth to authenticated; grant execute on function auth.uid() to authenticated;`);
+    await installStorageFixture(db);
     const dir = new URL("../supabase/migrations/", import.meta.url);
     for (const name of (await readdir(dir)).filter(n => n.endsWith(".sql")).sort()) await db.exec(await readFile(new URL(name,dir),"utf8"));
     const original = await readFile(new URL("../private-import/completed-checks/22-andiamo-cat-b-check.sql",import.meta.url),"utf8");

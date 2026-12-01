@@ -52,6 +52,7 @@ export const schemas = {
   update_vessel: vessel.extend({ id: text }),
   update_vendor_product: product.extend({ id: text }),
   create_check: z.object({ vessel_id: text, template_id: text, check_date: z.iso.date(), job_type: z.enum(["Routine Refill", "Category Swap", "Restructure", "New Build"]) }),
+  change_check_template: z.object({ check_id: text, expected_template_id: text, template_id: text }),
   add_batch: z.object({ item_id: text, quantity: z.coerce.number().int().positive().max(100000), expiry: z.union([z.iso.date(), z.literal("")]).default(""), no_expiry: z.boolean().default(false), notes: optional }).refine((v) => v.no_expiry ? !v.expiry : !!v.expiry && v.expiry.endsWith("-01"), "Enter an expiry month or select no expiry."),
   mark_assessed: z.object({ item_id: text, state: z.enum(["reviewed", "not_applicable"]) }),
   create_quote: z.object({ check_id: text, assessment_fee: z.coerce.number().min(0).max(1000000) }),
@@ -67,6 +68,16 @@ export function parseCommand(input: unknown) {
 function isEditableTemplate(data: Workspace, templateId: string) {
   const template = data.kit_templates.find(t => t.id === templateId);
   return !!template && !template.published && !template.ever_published && !data.kit_checks.some(c => c.template_id === templateId);
+}
+
+export function canChangeCheckTemplate(data: Workspace, check: Workspace["kit_checks"][number]) {
+  return check.status === "assessing" && check.attributes?.imported !== true &&
+    !data.quotes.some(quote => quote.check_id === check.id) &&
+    !data.check_items.some(item => item.check_id === check.id && (
+      item.assessment_state !== "unreviewed" || item.kill_line ||
+      ["edited_at", "source_override_add_packs", "original_dose_route", "original_uses", "original_side_effects"].some(key => Object.hasOwn(item.attributes ?? {}, key)) ||
+      data.batches.some(batch => batch.check_item_id === item.id)
+    ));
 }
 
 function applyParentPrice(line: Workspace["template_items"][number], price: number) {
@@ -191,6 +202,7 @@ export function applyDemoCommand(original: Workspace, input: unknown): Workspace
     if (action === "publish_template" || action === "publish_unreviewed_template") {
       if (!data.template_items.some((i) => i.template_id === template.id)) throw new Error("Template has no items.");
       if (action === "publish_unreviewed_template" && (!isEditableTemplate(data, template.id) || template.edit_locked)) throw new Error("Only unlocked, unused drafts can be changed.");
+      if (action === "publish_template" && data.template_items.some(i => i.template_id === template.id && i.attributes.price_missing === true)) throw new Error("Review missing sell prices before publishing.");
       if (action === "publish_template" && data.template_items.some((i) => i.template_id === template.id && !isTemplateLineReviewed(i))) throw new Error("Review prices and quantities on every line before publishing.");
       for (const t of data.kit_templates) if (t.framework === template.framework && t.category === template.category) { if (t.published) t.ever_published = true; t.published = false; }
       template.published = true; template.ever_published = true;
@@ -298,15 +310,29 @@ export function applyDemoCommand(original: Workspace, input: unknown): Workspace
     }
     Object.assign(row, fields, { vendor_id });
   }
-  else if (action === "create_check") {
-    const vessel = data.vessels.find((v) => v.id === p.vessel_id);
+  else if (action === "create_check" || action === "change_check_template") {
+    const replacing = action === "change_check_template";
+    const existing = replacing ? data.kit_checks.find(check => check.id === p.check_id) : undefined;
+    if (replacing && (!existing || existing.template_id !== p.expected_template_id || !canChangeCheckTemplate(data, existing))) {
+      throw new Error("Change the template before recording stock, editing lines or preparing a quote.");
+    }
+    const vessel = data.vessels.find((v) => v.id === (existing?.vessel_id ?? p.vessel_id));
     const template = data.kit_templates.find((t) => t.id === p.template_id && t.published);
-    if (!vessel?.client_id || !template || (template.framework !== vessel.framework && template.framework !== "ALL")) throw new Error("Choose a vessel with a client and a compatible published template.");
+    if (!vessel || (!existing && !vessel.client_id) || !template || (template.framework !== vessel.framework && template.framework !== "ALL")) throw new Error("Choose a vessel with a client and a compatible published template.");
     const templateItems = data.template_items.filter((i) => i.template_id === template.id);
     if (!templateItems.length) throw new Error("Template has no items.");
-    const check = { id, vessel_id: vessel.id, client_id: vessel.client_id, template_id: template.id, check_date: String(p.check_date), valid_until: addMonths(String(p.check_date), 12), crew: vessel.crew, job_type: String(p.job_type), status: "assessing" as const, notes: "", assessment_fee: 0, loyalty: vessel.loyalty };
-    data.kit_checks.push(check);
-    for (const item of templateItems) data.check_items.push({ id: crypto.randomUUID(), check_id: id, template_item_id: item.id, source_code: item.source_code, description: item.description, location: item.location, pack_description: item.pack_description, required_packs: requiredPacks(item.baseline_packs, item.scaling, vessel.crew, templateMaximumPacks(item.attributes)), unit_price: item.unit_price, assessment_state: "unreviewed", attributes: structuredClone(item.attributes), kill_line: false });
+    const check = existing ?? { id, vessel_id: vessel.id, client_id: vessel.client_id!, template_id: template.id, check_date: String(p.check_date), valid_until: addMonths(String(p.check_date), 12), crew: vessel.crew, job_type: String(p.job_type), status: "assessing" as const, notes: "", assessment_fee: 0, loyalty: vessel.loyalty };
+    if (existing) {
+      if (existing.template_id === template.id) return data;
+      existing.template_id = template.id;
+      const workflow = existing.attributes?.workflow as { finance?: Record<string, unknown> } | undefined;
+      if (workflow?.finance) {
+        for (const key of ["standard_fee","assessment_fee_override","loyalty_discount_percent","proceeds_credit_percent","new_build_kit_price"]) delete workflow.finance[key];
+        workflow.finance.pricing_reviewed = false;
+      }
+      data.check_items = data.check_items.filter(item => item.check_id !== existing.id);
+    } else data.kit_checks.push(check);
+    for (const item of templateItems) data.check_items.push({ id: crypto.randomUUID(), check_id: check.id, template_item_id: item.id, source_code: item.source_code, description: item.description, location: item.location, pack_description: item.pack_description, required_packs: requiredPacks(item.baseline_packs, item.scaling, check.crew, templateMaximumPacks(item.attributes)), unit_price: item.unit_price, assessment_state: "unreviewed", attributes: structuredClone(item.attributes), kill_line: false });
   } else {
     const item = data.check_items.find((i) => i.id === p.item_id);
     const check = data.kit_checks.find((c) => c.id === (item?.check_id ?? p.check_id));

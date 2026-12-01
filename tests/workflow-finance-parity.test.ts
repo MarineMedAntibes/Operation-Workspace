@@ -1,3 +1,4 @@
+import { installStorageFixture } from "./storage-fixture";
 import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 import test from "node:test";
@@ -15,6 +16,7 @@ async function fixture(upgrade?:string) {
     create table auth.users(id uuid primary key);
     create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $$;
     grant usage on schema auth to authenticated; grant execute on function auth.uid() to authenticated;`);
+  await installStorageFixture(db);
   const migrations=new URL("../supabase/migrations/",import.meta.url);
   for(const name of (await readdir(migrations)).filter(n=>n.endsWith(".sql")&&(!upgrade||!n.endsWith("003_workflow.sql"))).sort()) await db.exec(await readFile(new URL(name,migrations),"utf8"));
   await db.exec(`insert into auth.users values('${staff}');insert into public.staff_members values('${staff}','Finance tester');`);

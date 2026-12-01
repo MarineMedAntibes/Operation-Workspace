@@ -122,7 +122,7 @@ export default function WorkspaceApp({ initial, demo }: { initial: Workspace; de
       if (action === "update_vessel" && modal?.resumeCheck) openKitCheck(next, modal.resumeCheck);
       if (action === "create_check") {
         const created = next.kit_checks.find((c) => !data.kit_checks.some((old) => old.id === c.id));
-        if (created) { setSelected(created.id); setPage("Kit checks"); setTab("Assessment"); }
+        if (created) { setSelected(created.id); setPage("Kit checks"); setTab("Setup"); }
       }
       if (action === "approve_quote") setTab("Pick & pack");
       if (action === "create_quote" || action === "prepare_quote") setTab("Quote");

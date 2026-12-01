@@ -1,3 +1,4 @@
+import { installStorageFixture } from "./storage-fixture";
 import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 import { existsSync } from "node:fs";
@@ -14,6 +15,7 @@ test(`handover import (${mode}) preserves all five lists, duplicate bag lines an
       create table auth.users(id uuid primary key);
       create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $$;
       grant usage on schema auth to authenticated; grant execute on function auth.uid() to authenticated;`);
+    await installStorageFixture(db);
     const dir = new URL("../supabase/migrations/", import.meta.url);
     for (const file of (await readdir(dir)).filter(f => f.endsWith(".sql")).sort()) await db.exec(await readFile(new URL(file, dir), "utf8"));
     const partDir = new URL("../private-import/sql-editor-parts/", import.meta.url);

@@ -64,10 +64,10 @@ export function lineSlots(batches: Batch[]): StockSlot[] {
   }
   return [...groups.values()];
 }
-export function equipmentStatus(equipment: { present: string; expiry?: string; hydrotest?: string }, today: string) {
+export function equipmentStatus(equipment: { name?: string; present: string; expiry?: string; hydrotest?: string }, today: string) {
   if (equipment.present === "No") return "Not on board";
   if (equipment.present !== "Yes") return "Needs review";
-  const dates = [equipment.expiry,equipment.hydrotest].filter(Boolean) as string[];
+  const dates = [equipment.expiry,equipment.name === "AED" ? "" : equipment.hydrotest].filter(Boolean) as string[];
   if (!dates.length) return "No date recorded";
   const first = dates.sort()[0];
   return first < today ? "Expired" : first < addMonths(today,3) ? "Expires soon" : "In date";

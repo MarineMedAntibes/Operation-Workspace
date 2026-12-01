@@ -1,3 +1,4 @@
+import { installStorageFixture } from "./storage-fixture";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFile, readdir } from "node:fs/promises";
@@ -22,6 +23,7 @@ test("reconciliation preserves CSV quoting and produces suggestions without conf
 test("three-slot saves are atomic, preserve correction history and reject stale edits",async()=>{
  const db=new PGlite({ extensions: { pgcrypto } });try{
   await db.exec(`create role anon;create role authenticated;create schema auth;create table auth.users(id uuid primary key);create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;grant usage on schema auth to authenticated;grant execute on function auth.uid() to authenticated;`);
+  await installStorageFixture(db);
   const dir=new URL("../supabase/migrations/",import.meta.url);for(const n of(await readdir(dir)).filter(n=>n.endsWith(".sql")).sort())await db.exec(await readFile(new URL(n,dir),"utf8"));
   const staff="00000000-0000-0000-0000-000000000001";await db.exec(`insert into auth.users values('${staff}');insert into public.staff_members values('${staff}','Tester');`);
   const id=async(sql:string,args:unknown[]=[]) => (await db.query<{id:string}>(sql,args)).rows[0].id;
@@ -54,6 +56,23 @@ test("three-slot saves are atomic, preserve correction history and reject stale 
   const review=(await db.query<{attributes:{workflow:{finance:Record<string,unknown>}}}>("select attributes from public.kit_checks where id=$1",[check])).rows[0].attributes.workflow.finance;
   assert.equal(review.pricing_reviewed,false);assert.equal(review.tax_reviewed,false);assert.equal(review.standard_fee,undefined);
   await assert.rejects(()=>run("save_line_slots",{...payload,expected_valid_until:"2027-11-20",expected_required_packs:5}),/settings changed/);
+
+  await db.exec("reset role");
+  const replacement=await id("insert into public.kit_templates(name,framework,category,version,published) values('Replacement','MSN','CAT A','test',true) returning id");
+  await db.query("insert into public.template_items(template_id,source_code,description,baseline_packs,scaling,unit_price,attributes) values ($1,'NEW','Replacement item',2,'band',5,'{\"maximum_packs\":3}')",[replacement]);
+  await db.exec("set role authenticated");
+  const draft=await id("select public.workspace_command('create_check',$1::jsonb) as id",[JSON.stringify({vessel_id:vessel,template_id:template,check_date:"2026-11-20",job_type:"Routine Refill"})]);
+  const change=(checkId:string)=>db.query("select public.change_check_template($1::jsonb)",[JSON.stringify({check_id:checkId,expected_template_id:template,template_id:replacement})]);
+  await assert.rejects(()=>change(check),/before recording stock/);
+  await change(draft);
+  const nextLines=await db.query<{source_code:string}>("select source_code from public.check_items where check_id=$1",[draft]);
+  assert.deepEqual(nextLines.rows,[{source_code:"NEW"}]);
+  await assert.rejects(()=>change(draft),/already changed/);
+  await db.query("insert into storage.objects values ('kit-check-attachments',$1)",[`${draft}/oxygen/certificate.pdf`]);
+  await assert.rejects(()=>db.query("insert into storage.objects values ('kit-check-attachments',$1)",[`${draft}/wrong/certificate.pdf`]),/row-level security/);
+  assert.equal((await db.query("select name from storage.objects")).rows.length,1);
+  await db.exec("reset role; set role anon");
+  assert.equal((await db.query("select name from storage.objects")).rows.length,0);
 
  }finally{await db.close();}
 });

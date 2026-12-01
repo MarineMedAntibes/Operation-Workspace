@@ -109,6 +109,24 @@ try{
  await page.getByRole("button",{name:"Publish version",exact:true}).click();
  await expect(page.getByRole("button",{name:"Clone for review"})).toBeVisible();
  expect(publishWarning).toContain("1 line still needing review");
+ await page.getByRole("button",{name:"New kit check",exact:true}).click();
+ const startCheck=page.getByRole("dialog",{name:"Start a kit check"});
+ await startCheck.locator('select[name="vessel_id"]').selectOption("vessel-demo");
+ await startCheck.locator('select[name="template_id"]').selectOption("template-demo-a");
+ await startCheck.locator('select[name="job_type"]').selectOption("Routine Refill");
+ await startCheck.getByRole("button",{name:"Save and continue"}).click();
+ await expect(page.getByRole("tab",{name:"Setup",exact:true})).toHaveAttribute("aria-selected","true");
+ await expect(page.getByLabel("Vessel tax status")).toBeVisible();
+ await expect(page.getByRole("group",{name:"AED",exact:true}).getByLabel("Hydrotest due")).toHaveCount(0);
+ await expect(page.getByLabel("Hydrotest due")).toHaveCount(2);
+ await expect(page.getByRole("heading",{name:"Vessel documents"})).toBeVisible();
+ const replacements=page.getByLabel("Replacement template");
+ const replacement=await replacements.locator("option").filter({hasText:"QA bulk review"}).getAttribute("value");
+ await replacements.selectOption(replacement);
+ await page.getByRole("button",{name:"Change template",exact:true}).click();
+ await expect(page.getByText(/QA bulk review/).first()).toBeVisible();
+ await page.getByRole("tab",{name:"Arrival check",exact:true}).click();
+ await expect(page.getByLabel("Jump to item").locator("option")).toHaveCount(2);
  assertNoErrors();console.log(JSON.stringify({result:"passed",check_lines:count,reconciliation:"confirmed only",quote_revision:"preserved",invoice_tracker:"paid",bulk_template:"reviewed, deleted and published",screenshots:[".qa/arrival-desktop.png",".qa/arrival-mobile.png"]}));
 }catch(error){await page.screenshot({path:".qa/workflow-failure.png",fullPage:true});throw error;}finally{await browser.close();}
 function assertNoErrors(){if(errors.length)throw new Error(errors.join("\n"));}

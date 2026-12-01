@@ -127,3 +127,40 @@ dialog .draft-controls { padding: 14px 25px 0; }
   gap: .5rem;
   padding: .4rem;
 }
+
+.check-setup-layout {
+  display: grid;
+  gap: 1rem;
+}
+.check-tax-status {
+  margin: 0 24px;
+  padding: 1rem;
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 1rem;
+  border: 1px solid #e1c480;
+  border-inline-start: 5px solid #a66b15;
+  border-radius: 8px;
+  background: #fff6df;
+  color: #614210;
+}
+.check-tax-status label,
+.check-attachment-field label {
+  display: grid;
+  gap: .5rem;
+  font-weight: 700;
+}
+.finance-settings h4 {
+  margin: 1rem 0 0;
+  padding-top: .75rem;
+  border-top: 1px solid var(--line);
+}
+.check-attachment-field {
+  min-width: 0;
+  display: grid;
+  justify-items: start;
+  gap: .75rem;
+}
+.check-attachment-field input { width: 100%; }
+.check-attachment-field ul { margin: 0; overflow-wrap: anywhere; }

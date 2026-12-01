@@ -1,7 +1,8 @@
 "use client";
 import DraftForm from "./draft-form";
 import { useState } from "react";
-import CheckSetup, { CheckHeaderEditor, type CheckPanelProps } from "./check-setup";
+import CheckSetup, { CheckHeaderEditor, CheckTemplateEditor, type CheckPanelProps } from "./check-setup";
+import CheckAttachments from "./check-attachments";
 import CheckReconciliation from "./check-reconciliation";
 import FastCheckLines from "./fast-check-lines";
 import { CostAnalysis, InvoicePanel, QuotePanel } from "./check-finance";
@@ -15,6 +16,7 @@ type Props=CheckPanelProps&{tab:string;setTab:(tab:string)=>void;edit:(item:Chec
 const tabs=["Setup","Reconciliation","Assessment","Cost analysis","Quote","Pick & pack","Directory","Documents","Replaced items","Legacy items","Invoice","Health check"];
 export default function CheckWorkspace(props:Props){
  const {data,check,busy,command,tab,setTab}=props,[revision,setRevision]=useState(false);
+ const [setupDirty,setSetupDirty]=useState(false);
  const lines=checkItemsInWorkbookOrder(data,check.id),assessed=lines.filter(i=>i.assessment_state!=="unreviewed").length,packed=lines.filter(i=>quantities(i,data.batches).outstanding===0&&i.assessment_state!=="unreviewed").length;
  const active=data.quotes.find(q=>q.check_id===check.id&&!q.superseded_at),workflow=check.attributes?.workflow as Record<string,unknown>|undefined;
  const issues:{message:string;action:string}[]=[];
@@ -36,7 +38,7 @@ export default function CheckWorkspace(props:Props){
  return <div className="check-workspace"><div className="workflow-progress"><div><span>Arrival assessed</span><b>{assessed} / {lines.length}</b></div><div><span>Quote</span><b>{active?.status==="approved"?"Approved":active?"Awaiting approval":"Not prepared"}</b></div><div><span>Packing complete</span><b>{packed} / {lines.length}</b></div><button className={`health-button ${issues.length?"health-review":"health-ready"}`} onClick={()=>setTab("Health check")}>{issues.length?`${issues.length} health checks to review`:"Health checks clear"}</button></div>
  {revisionAllowed&&<div className="revision-bar"><span>Need to override quantities, pack size or prices? Reopen assessment and prepare a revised quote; previous approval stays in history.</span><button className="secondary" disabled={busy} onClick={()=>setRevision(!revision)}>Revise quote</button></div>}{revision&&<DraftForm busy={busy} className="revision-bar" onSubmit={async e=>{e.preventDefault();if(await command("revise_quote",{check_id:check.id,reason:String(new FormData(e.currentTarget).get("reason")??"")})){setRevision(false);setTab("Assessment");}}}><label>Revision reason<input name="reason" required/></label><button className="primary" disabled={busy}>Reopen assessment</button></DraftForm>}
  <div className="tabs workflow-tabs" role="tablist" aria-label="Kit check workflow">{tabs.map(name=><button key={name} role="tab" aria-selected={tab===name} onClick={()=>setTab(name)}>{name==="Assessment"?"Arrival check":name==="Pick & pack"?"Pick & fill":name}</button>)}</div>
- {tab==="Setup"&&<><CheckHeaderEditor {...props}/><CheckSetup key={check.id+JSON.stringify(check.attributes?.workflow)} {...props}/></>}
+ {tab==="Setup"&&<div className="check-setup-layout"><CheckTemplateEditor key={check.id} {...props} dirty={setupDirty}/><CheckHeaderEditor {...props}/><CheckSetup key={check.id+check.template_id+JSON.stringify(check.attributes?.workflow)} {...props} onDirtyChange={setSetupDirty}/><CheckAttachments checkId={check.id} demo={props.demo}/></div>}
  {tab==="Reconciliation"&&<CheckReconciliation key={check.id} {...props}/>}
  {(tab==="Assessment"||tab==="Pick & pack")&&<><FastCheckLines key={check.id+":"+tab} {...props} phase={tab==="Assessment"?"arrival":"supply"}/>{tab==="Assessment"&&<div className="workflow-actions"><button className="primary" disabled={busy||assessed!==lines.length} onClick={()=>setTab("Cost analysis")}>Review cost analysis</button><button className="secondary" onClick={()=>setTab("Setup")}>Configuration</button></div>}</>}
  {tab==="Cost analysis"&&<CostAnalysis {...props}/>}{tab==="Quote"&&<QuotePanel {...props}/>}{tab==="Invoice"&&<InvoicePanel {...props}/>}{tab==="Legacy items"&&<LegacyItems {...props}/>}{tab==="Replaced items"&&<ReplacedItems {...props}/>}{tab==="Documents"&&<DocumentsPanel {...props}/>}

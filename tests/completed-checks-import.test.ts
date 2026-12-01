@@ -1,3 +1,4 @@
+import { installStorageFixture } from "./storage-fixture";
 import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 import { existsSync } from "node:fs";
@@ -13,6 +14,7 @@ test("historical archive import preserves source evidence, requires review and s
       create table auth.users(id uuid primary key);
       create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $$;
       grant usage on schema auth to authenticated; grant execute on function auth.uid() to authenticated;`);
+    await installStorageFixture(db);
     const migrationDir = new URL("../supabase/migrations/", import.meta.url);
     for (const filename of (await readdir(migrationDir)).filter(f => f.endsWith(".sql")).sort()) await db.exec(await readFile(new URL(filename, migrationDir), "utf8"));
     const manifest: { file: string; bytes: number }[] = JSON.parse(await readFile(new URL("manifest.json", parts), "utf8"));
