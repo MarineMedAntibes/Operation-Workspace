@@ -164,7 +164,7 @@ export default function FastCheckLines(props:Props){
      </button>
      {[...bags].map(([location,items])=><button type="button" key={location} className="secondary kit-bag-card" aria-pressed={bag===location} disabled={navigationLocked}
       onClick={()=>{go(items.find(item=>!isComplete(item))??items[0]);setBag(location);}}>
-      <strong><span className="bag-colour-swatch" style={{backgroundColor:bagColour(items[0])}} aria-hidden="true" />{location||"Unassigned bag"}</strong>
+      <strong><span className="bag-colour-swatch" style={{backgroundColor:bagColour(items[0])}} aria-hidden="true" /><span>{location||"Unassigned bag"}</span></strong>
       <small>{items.filter(isComplete).length} of {items.length} complete</small>
      </button>)}
     </div>

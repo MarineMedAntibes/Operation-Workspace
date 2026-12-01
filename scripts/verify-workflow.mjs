@@ -56,6 +56,15 @@ try{
  await expect(searchResults.getByRole("button")).toHaveCount(1);
  await searchResults.getByRole("button").click();
  await expect(jump).toHaveValue(ids[0]);
+ const longBagFits=await page.locator(".kit-bag-card").nth(1).evaluate(card=>{
+  const title=card.querySelector("strong span:last-child");
+  const original=title.textContent;
+  title.textContent="Medication Bag - Rehydration / Creams / Local Anaesthetics";
+  const fits=title.getBoundingClientRect().right<=card.getBoundingClientRect().right&&card.scrollWidth<=card.clientWidth;
+  title.textContent=original;
+  return fits;
+ });
+ expect(longBagFits).toBe(true);
  await page.getByRole("button",{name:/Equipment bag/}).click();
  await expect(jump.locator("option")).toHaveCount(2);
  await page.getByRole("button",{name:/^All bags/}).click();
