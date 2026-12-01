@@ -25,22 +25,30 @@ function AttachmentField({ checkId, kind, label }: { checkId: string; kind: stri
   return <form className="check-attachment-field" onSubmit={async event => {
     event.preventDefault();
     const form = event.currentTarget;
+    const selected = new FormData(form).getAll("file").filter((file): file is File => file instanceof File && file.size > 0);
     setUploading(true);
     setMessage("");
     try {
-      const response = await fetch(endpoint, { method: "POST", body: new FormData(form) });
-      const result = await response.json().catch(() => null);
-      if (!response.ok) throw new Error(result?.error ?? "Upload failed.");
-      setFiles(current => [...current, result.name]);
+      const failed: string[] = [];
+      for (const file of selected) {
+        try {
+          const body = new FormData();
+          body.set("file", file);
+          const response = await fetch(endpoint, { method: "POST", body });
+          const result = await response.json().catch(() => null);
+          if (!response.ok || !result?.name) throw new Error(result?.error ?? "Upload failed.");
+          setFiles(current => [...current, result.name]);
+        } catch (cause) {
+          failed.push(`${file.name} (${cause instanceof Error ? cause.message : "Upload failed."})`);
+        }
+      }
       form.reset();
-      setMessage("Attachment uploaded.");
-    } catch (cause) {
-      setMessage(cause instanceof Error ? cause.message : "Upload failed.");
+      setMessage(`${selected.length - failed.length} of ${selected.length} files uploaded.${failed.length ? ` Select failed files again to retry: ${failed.join(", ")}` : ""}`);
     } finally {
       setUploading(false);
     }
   }}>
-    <label>{label}<input name="file" type="file" accept="application/pdf,image/jpeg,image/png" required disabled={loading || uploading} /></label>
+    <label>{label}<input name="file" type="file" multiple={kind === "oxygen"} accept="application/pdf,image/jpeg,image/png" required disabled={loading || uploading} /></label>
     <button className="secondary" disabled={loading || uploading}>{uploading ? "Uploading…" : "Upload"}</button>
     {message && <p role="status">{message}</p>}
     {files.length > 0 && <ul>{files.map(file => <li key={file}>

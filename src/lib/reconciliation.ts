@@ -1,10 +1,12 @@
 import type { CheckItem } from "./types";
 import { unzipSync, strFromU8 } from "fflate";
 import { parseExpiryMonth } from "./check-workflow";
+import { addMonths, keepExisting } from "./rules";
 
 export type ReconciliationRow = { row: number; description: string; quantity: string; expiry: string; item_code: string; location: string };
 export function parseDelimited(input: string): string[][] {
-  const separator=input.includes("\t")?"\t":",";
+  const firstLine=input.split(/\r?\n/,1)[0];
+  const separator=input.includes("\t")?"\t":(!firstLine.includes(",")&&firstLine.includes(";")?";":",");
   const rows:string[][]=[]; let row:string[]=[],cell="",quoted=false;
   for(let n=0;n<input.length;n++){
     const c=input[n];
@@ -17,24 +19,62 @@ export function parseDelimited(input: string): string[][] {
   row.push(cell);if(row.some(v=>v.trim()))rows.push(row);return rows;
 }
 const normalize=(value:string)=>value.toLowerCase().replace(/[^a-z0-9]+/g," ").trim();
-export function reconciliationRows(rows:string[][]):ReconciliationRow[]{
+const aliases={
+  description:["description","item description","product description","medicine dose","item","product","medicine","medication","equipment","name","item name","medicine name","equipment name","item medicine"],
+  quantity:["quantity","qty","packs","pack quantity","quantity in kit","final packs","quantity on board","in stock","stock on hand","count","no of packs","qty on board","quantity remaining"],
+  expiry:["expiry","expiry date","exp","expiration","expiration date","expiries","expiry dates","expiry breakdown","expiration dates","use by"],
+  item_code:["item id","reg code","code","item code","reference","product code","regulatory code"],
+  location:["bag","location","bag location","storage location","kit bag"],
+};
+
+export function reconciliationHeader(rows:string[][]){
+  return rows.slice(0,50).findIndex(cells=>{
+    const names=cells.map(value=>normalize(value).replace(/ \d+$/,""));
+    return names.some(name=>aliases.description.includes(name)) &&
+      names.some(name=>aliases.quantity.includes(name)||aliases.expiry.includes(name));
+  });
+}
+
+export function reconciliationRows(rows:string[][],directoryLayout=false):ReconciliationRow[]{
   if(rows.length>2000)throw new Error("Import up to 2,000 source rows at a time.");
-  const names=rows[0]?.map(normalize)??[];
-  const aliases={description:["description","item description","medicine dose","item","product","medicine"],quantity:["quantity","qty","packs","pack quantity","quantity in kit"],expiry:["expiry","expiry date","exp","expiration","expiry 1"],item_code:["item id","reg code","code","item code"],location:["bag","location","bag location"]};
-  const index=(key:keyof typeof aliases)=>names.findIndex(n=>aliases[key].includes(n));
-  const description=index("description"); const header=description>=0;
-  return rows.slice(header?1:0).map((cells,n)=>{
-    const get=(key:keyof typeof aliases,fallback:number)=>String(cells[header?index(key):fallback]??"").trim();
-    return {row:n+(header?2:1),description:get("description",0),quantity:get("quantity",1),expiry:get("expiry",2),item_code:get("item_code",3),location:get("location",4)};
-  }).filter(r=>r.description||r.item_code);
+  const header=reconciliationHeader(rows);
+  const names=rows[header]?.map(normalize)??[];
+  const indexes=(key:keyof typeof aliases)=>names.flatMap((name,index)=>{
+    const [,base,slot]=/^(.*?)(?: (\d+))?$/.exec(name) ?? [];
+    return aliases[key].includes(base) ? [{index,slot:slot??"1"}] : [];
+  });
+  const quantityColumns=indexes("quantity"),expiryColumns=indexes("expiry");
+  const result:ReconciliationRow[]=[];
+  for(const cells of rows.slice(header+1)){
+    const read=(index:number|undefined)=>String(cells[index??-1]??"").trim();
+    const get=(key:keyof typeof aliases,fallback:number)=>read(header>=0?indexes(key)[0]?.index:fallback);
+    const description=get("description",directoryLayout?2:0);
+    const item_code=get("item_code",directoryLayout?-1:3);
+    const location=get("location",directoryLayout?-1:4);
+    const quantity=get("quantity",directoryLayout?6:1);
+    const expiry=get("expiry",directoryLayout?8:2);
+    if((!description&&!item_code)||reconciliationHeader([cells])===0)continue;
+    if(directoryLayout&&header<0&&!/^\d+$/.test(quantity))continue;
+    const add=(quantity:string,expiry:string)=>result.push({row:result.length+2,description,quantity,expiry,item_code,location});
+    const breakdown=expiry.split(/[;\n]+/).map(part=>/^\s*(\d+)\s*[x×]\s*(.+?)\s*$/i.exec(part));
+    if(breakdown.length&&breakdown.every(match=>match!==null)&&(!quantity||breakdown.reduce((sum,match)=>sum+Number(match?.[1]),0)===Number(quantity))){
+      for(const match of breakdown)if(match)add(match[1],match[2]);
+    }else if(expiryColumns.length>1){
+      const used=expiryColumns.filter(column=>read(column.index)||read(quantityColumns.find(q=>q.slot===column.slot)?.index));
+      if(!used.length)add(quantity,expiry);
+      for(const column of used)add(read(quantityColumns.find(q=>q.slot===column.slot)?.index),read(column.index));
+    }else add(quantity,expiry);
+  }
+  return result;
 }
 export function matchingCandidates(row:ReconciliationRow,items:CheckItem[]):{item:CheckItem;score:number;reason:string}[]{
   const input=normalize(row.description), words=new Set(input.split(" ").filter(w=>w.length>2));
   return items.map(item=>{
     const code=String(item.attributes?.item_id??item.source_code.split("|")[0]);
-    if(row.item_code&&normalize(row.item_code)===normalize(code))return{item,score:1,reason:"Exact item ID; verify bag, strength and pack size"};
+    const matchingBag=!!row.location&&normalize(row.location)===normalize(item.location);
+    if(row.item_code&&normalize(row.item_code)===normalize(code))return{item,score:matchingBag?1.1:1,reason:"Exact item ID; verify bag, strength and pack size"};
     const description=normalize(String(item.attributes?.original_description??item.description));
-    if(input&&input===description)return{item,score:.95,reason:"Same description; confirm strength and pack size"};
+    if(input&&input===description)return{item,score:matchingBag?.98:.95,reason:"Same description; confirm strength and pack size"};
     const tokens=new Set(description.split(" ").filter(w=>w.length>2));
     const overlap=[...words].filter(w=>tokens.has(w)).length;
     const union=new Set([...words,...tokens]).size;
@@ -47,7 +87,19 @@ export function reconciliationExpiry(value:string):{expiry:string;no_expiry:bool
     const date=new Date(Date.UTC(1899,11,30)+Number(value)*86400000);
     return{expiry:date.toISOString().slice(0,7)+"-01",no_expiry:false};
   }
-  return{expiry:parseExpiryMonth(value),no_expiry:false};
+  const isoDay=/^(\d{4}-\d{2})-\d{2}(?:T.*)?$/.exec(value.trim());
+  const namedMonth=/^([a-z]{3})[a-z]*[ -/]+(\d{2}|\d{4})$/i.exec(value.trim());
+  const month=namedMonth ? ["jan","feb","mar","apr","may","jun","jul","aug","sep","oct","nov","dec"].indexOf(namedMonth[1].toLowerCase())+1 : 0;
+  return{expiry:parseExpiryMonth(isoDay?.[1]??(month&&namedMonth?`${month}/${namedMonth[2]}`:value)),no_expiry:false};
+}
+
+export function reconciliationStockStatus(row:ReconciliationRow,checkDate:string,validUntil:string){
+  if(row.quantity.trim()==="0")return "Zero packs recorded";
+  try{
+    const {expiry,no_expiry}=reconciliationExpiry(row.expiry);
+    if(!no_expiry&&addMonths(expiry,1)<=checkDate)return "Expired by check date";
+    return keepExisting(expiry,no_expiry,validUntil) ? "Can keep if still on board" : "Expires before coverage ends";
+  }catch{return "Expiry needs confirmation";}
 }
 
 // XLSX stays in the browser. Only explicitly confirmed mappings reach Supabase.

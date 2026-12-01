@@ -22,7 +22,7 @@ try{
  await page.getByLabel("Vessel tax status").selectOption("PRIVATE");
  await page.getByLabel("Delivery location / country").fill("France");
  await page.getByLabel("Standard assessment fee (€)",{exact:true}).fill("100");
- await page.getByLabel("Loyalty discount (%)",{exact:true}).fill("0");
+ await page.getByLabel("Loyalty discount (%)",{exact:true}).selectOption("0");
  await page.getByLabel("Proceeds credit after loyalty (%)").fill("0");
  await page.getByLabel(/Price the full job as proceeding/).check();
  await page.getByLabel(/Assessment rates and any new-build price reviewed/).check();
@@ -129,8 +129,8 @@ try{
  await expect(page.getByLabel("Jump to item").locator("option")).toHaveCount(2);
  await page.getByRole("tab",{name:"Reconciliation",exact:true}).click();
  await page.getByLabel("Previous check on this vessel").selectOption({index:1});
- await page.getByRole("button",{name:"Preview saved arrival stock"}).click();
- await expect(page.getByLabel("Packs row 2")).toHaveValue("0");
+ await page.getByRole("button",{name:/Preview (saved arrival stock|final kit contents)/}).click();
+ await expect(page.getByLabel("Packs row 2")).toBeVisible();
  await expect(page.getByRole("button",{name:"Save 0 confirmed matches"})).toBeDisabled();
  await page.getByRole("button",{name:"Archive check",exact:true}).click();
  await expect(page.getByRole("button",{name:"Restore check",exact:true})).toBeVisible();

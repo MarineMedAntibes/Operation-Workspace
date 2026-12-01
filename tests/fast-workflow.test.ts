@@ -5,7 +5,7 @@ import { readFile, readdir } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
 import { pgcrypto } from "@electric-sql/pglite/contrib/pgcrypto";
 import { parseExpiryMonth, workflowSchemas } from "../src/lib/check-workflow";
-import { matchingCandidates, parseDelimited, reconciliationRows } from "../src/lib/reconciliation";
+import { matchingCandidates, parseDelimited, reconciliationRows, reconciliationStockStatus } from "../src/lib/reconciliation";
 import { demoWorkspace } from "../src/lib/demo";
 
 test("quick expiry entry accepts both formats and rejects malformed months",()=>{
@@ -19,6 +19,22 @@ test("reconciliation preserves CSV quoting and produces suggestions without conf
  const data=demoWorkspace();const candidate=matchingCandidates({...rows[0],item_code:data.check_items[0].source_code},data.check_items);
  assert.ok(Array.isArray(candidate));assert.equal("confirmed" in rows[0],false);
  assert.throws(()=>parseDelimited('"unfinished'));
+});
+test("reconciliation reads directory pack breakdowns and legacy numbered expiry columns",()=>{
+ const directory=reconciliationRows([
+  ["Northern Light kit directory"],[],
+  ["Item ID","Description","Bag","Final packs","Expiry breakdown"],
+  ["X1","Dressing","First aid","3","1 x Nov-26; 2 x 02/2028"],
+ ]);
+ assert.deepEqual(directory.map(row=>[row.quantity,row.expiry]),[["1","Nov-26"],["2","02/2028"]]);
+ assert.equal(reconciliationStockStatus(directory[0],"2026-12-01","2027-12-01"),"Expired by check date");
+ assert.equal(reconciliationStockStatus(directory[1],"2026-12-01","2027-12-01"),"Can keep if still on board");
+ const legacy=reconciliationRows([
+  ["Equipment name","Qty 1","Expiry 1","Qty 2","Expiry 2"],
+  ["Dressing","1","06/27","2","NED"],
+ ]);
+ assert.deepEqual(legacy.map(row=>[row.quantity,row.expiry]),[["1","06/27"],["2","NED"]]);
+ assert.equal(reconciliationStockStatus(legacy[0],"2026-12-01","2027-12-01"),"Expires before coverage ends");
 });
 test("three-slot saves are atomic, preserve correction history and reject stale edits",async()=>{
  const db=new PGlite({ extensions: { pgcrypto } });try{

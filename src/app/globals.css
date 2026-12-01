@@ -172,3 +172,8 @@ dialog .draft-controls { padding: 14px 25px 0; }
   gap: .5rem;
 }
 .check-row-actions { text-align: right; }
+.check-heading-management { display: grid; align-content: start; gap: .5rem; }
+.check-status-banner { padding: 1.35rem 1.5rem; }
+.check-status-banner > div { font-size: 1.1rem; }
+.check-status-banner .badge { font-size: 1rem; padding: .45rem .75rem; }
+.check-status-banner > small { font-size: .95rem; }
