@@ -13,6 +13,10 @@ import { useBulkLineSelection } from "./bulk-line-selection";
 import { inWorkbookOrder, workbookPosition } from "@/lib/workbook-order";
 
 const packPrice = new Intl.NumberFormat("en-IE", { style: "currency", currency: "EUR", maximumFractionDigits: 4 });
+const bagPalette = [
+  ["Red", "#ff0000"], ["Dark red", "#910000"], ["Blue", "#538dd5"], ["Navy", "#17365d"],
+  ["Green", "#00b050"], ["Teal", "#599394"], ["Purple", "#4633b5"], ["Yellow", "#ffdd00"], ["Orange", "#d4791e"],
+] as const;
 
 function templateLabel(template: Template) {
   const importedDraft = !template.published && !template.ever_published && /^handover-v\d+[a-z]?-[0-9a-f]{8}$/i.test(template.version);
@@ -38,7 +42,7 @@ export default function TemplatesPage({ data, demo, busy: commandBusy, dirty, on
   const editHeading = useRef<HTMLHeadingElement>(null);
   const editDialog = useRef<HTMLDialogElement>(null);
   const [supplierChoice,setSupplierChoice] = useState<string>();
-  const [preview, setPreview] = useState<{ line: TemplateItem | "new"; quantity: string; scaling: TemplateItem["scaling"]; itemId: string; pack: string; maximum: string }>();
+  const [preview, setPreview] = useState<{ line: TemplateItem | "new"; quantity: string; scaling: TemplateItem["scaling"]; itemId: string; pack: string; maximum: string; colourMode: string; customColour: string; location: string }>();
   const [pendingDraft, setPendingDraft] = useState<{ framework: string; category: string; version: string } | null>(null);
   useEffect(() => {
     setPreview(undefined);
@@ -110,6 +114,13 @@ export default function TemplatesPage({ data, demo, busy: commandBusy, dirty, on
   const currentPreview = preview && preview.line === editing ? preview : { quantity: baseline, maximum: editing && editing !== "new" ? String(templateMaximumPacks(editing.attributes) ?? "") : "", scaling: editing && editing !== "new" ? editing.scaling : "fixed" as const };
   const sharedPricingReady = demo || data.template_sell_prices !== undefined;
   const editedLine = editing && editing !== "new" ? editing : undefined;
+  const originalColour = String(editedLine?.attributes.bag_colour ?? "").toLowerCase();
+  const originalColourMode = !/^#[0-9a-f]{6}$/.test(originalColour) ? "" : bagPalette.some(([, colour]) => colour === originalColour) ? originalColour : "custom";
+  const colourPreview = preview?.line === editing ? preview : undefined;
+  const colourMode = colourPreview?.colourMode ?? originalColourMode;
+  const automaticColour = bagColour({ location: colourPreview?.location ?? editedLine?.location ?? "" });
+  const customColour = colourPreview?.customColour || originalColour || automaticColour;
+  const visibleColour = colourMode === "custom" ? customColour : colourMode || automaticColour;
   const supplierProducts = editing ? data.vendor_products.filter(product => product.vendor_id) : [];
   const catalogueById = new Map(data.vendor_products.map(product => [product.id,product]));
   const vendorNames = new Map(data.vendors.map(vendor => [vendor.id,vendor.name]));
@@ -234,7 +245,9 @@ export default function TemplatesPage({ data, demo, busy: commandBusy, dirty, on
       attrs.workbook_layout_key = String(original.attributes.line_key ||
         `${original.attributes.item_id || original.source_code.split("|")[0]}|${original.location}`);
     }
-    if (form.has("use_bag_colour")) attrs.bag_colour = String(form.get("bag_colour"));
+    const colourMode = String(form.get("bag_colour_mode") ?? "");
+    const colour = colourMode === "custom" ? String(form.get("bag_colour_custom") ?? "") : colourMode;
+    if (/^#[0-9a-f]{6}$/i.test(colour)) attrs.bag_colour = colour;
     else delete attrs.bag_colour;
     const index = original ? lines.findIndex(line => line.id === original.id) : -1;
     const position = index >= 0 ? Number(form.get("line_position")) - 1 : -1;
@@ -322,7 +335,8 @@ export default function TemplatesPage({ data, demo, busy: commandBusy, dirty, on
           const form = new FormData(element);
           setSupplierChoice(String(form.get("primary_supplier_id") ?? ""));
           const maximum = element.elements.namedItem("maximum_packs") as HTMLInputElement | null;
-          setPreview({ line: editing, quantity: String(form.get("baseline_packs") ?? ""), scaling: form.get("scaling") === "band" ? "band" : "fixed", itemId: String(form.get("item_id") ?? ""), pack: String(form.get("pack_description") ?? ""), maximum: maximum?.value ?? "" });
+          setPreview({ line: editing, quantity: String(form.get("baseline_packs") ?? ""), scaling: form.get("scaling") === "band" ? "band" : "fixed", itemId: String(form.get("item_id") ?? ""), pack: String(form.get("pack_description") ?? ""), maximum: maximum?.value ?? "",
+            colourMode: String(form.get("bag_colour_mode") ?? ""), customColour: String(form.get("bag_colour_custom") ?? ""), location: String(form.get("location") ?? "").trim() });
         }} onSubmit={(e) => { e.preventDefault(); void save(new FormData(e.currentTarget), (e.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "next"); }}>
           <fieldset className="template-edit-section"><legend>Line information</legend>
           {field("source_code", "Unique line key (Item ID | bag)", editing === "new" ? "" : editing.source_code, "text", true)}
@@ -331,8 +345,21 @@ export default function TemplatesPage({ data, demo, busy: commandBusy, dirty, on
           {field("location", "Bag / location", editing === "new" ? "" : editing.location)}
           {editing !== "new" && <label>Line position<input name="line_position" type="number" min={1} max={lines.length} step={1}
             required defaultValue={lines.findIndex(line => line.id === editing.id) + 1} /></label>}
-          <label>Bag colour<input name="bag_colour" type="color" defaultValue={editing === "new" ? "#5787d4" : bagColour(editing)} /></label>
-          <label className="checkbox-label"><input name="use_bag_colour" type="checkbox" defaultChecked={editing !== "new" && !!editing.attributes.bag_colour} />Use custom bag colour</label>
+          <div className="template-bag-colour">
+            <label>Bag colour
+              <span className="template-colour-control">
+                <span className="bag-colour-swatch" aria-hidden="true" style={{backgroundColor:visibleColour}} />
+                <select name="bag_colour_mode" aria-label="Bag colour" defaultValue={originalColourMode}>
+                  <option value="">Use bag default</option>
+                  {bagPalette.map(([label,value])=><option key={value} value={value}>{label}</option>)}
+                  <option value="custom">Custom colour</option>
+                </select>
+              </span>
+            </label>
+            <div hidden={colourMode !== "custom"}>
+              <label>Custom colour<input name="bag_colour_custom" type="color" defaultValue={originalColourMode ? originalColour : automaticColour} /></label>
+            </div>
+          </div>
           {field("pack_description", "Pack size / breakdown", editing === "new" ? "" : editing.pack_description)}
           </fieldset><fieldset className="template-edit-section"><legend>Pricing and primary supplier</legend>
           {field("unit_price", "MMA sell price per pack (€) — enter a reviewed price", editing === "new" ? "" : editing.attributes.price_missing ? "" : editing.unit_price, "number")}
@@ -359,7 +386,6 @@ export default function TemplatesPage({ data, demo, busy: commandBusy, dirty, on
           </select></label>
           {importedSupplierNotes.length>0&&<small>Workbook supplier notes for this Item ID: {importedSupplierNotes.join(" · ")}</small>}
           </fieldset><fieldset className="template-edit-section"><legend>Line tags and notes</legend>
-          {editing !== "new" && editing.attributes.source_arrival_row != null && <p>Source workbook arrival row {String(editing.attributes.source_arrival_row)}</p>}
           {["dose_route", "uses", "side_effects", "statutory_section", "notes"].map((key) => field(key, key.replaceAll("_", " "), editing === "new" ? "" : editing.attributes[key]))}
           {["ned", "refrigerated", "masters_safe", "flammable"].map((key) => <label className="checkbox-label" key={key}><input type="checkbox" name={key} defaultChecked={editing !== "new" && editing.attributes[key] === true} />{key === "ned" ? "No expiry date (NED)" : key.replaceAll("_", " ")}</label>)}
           </fieldset><fieldset className="template-edit-section"><legend>Crew quantities</legend>
@@ -375,6 +401,11 @@ export default function TemplatesPage({ data, demo, busy: commandBusy, dirty, on
           </div>
           <small>Blank boxes use the calculated quantity. To stop scaling after 30 crew, enter the same pack count at 30, 40, 50 and 60.</small>
           </fieldset>
+          {editedLine?.attributes.source_arrival_row != null && <details className="template-line-source">
+            <summary>Import source</summary>
+            {typeof editedLine.attributes.source_filename === "string" && <p>{editedLine.attributes.source_filename}</p>}
+            <p>Arrival workbook row {String(editedLine.attributes.source_arrival_row)}</p>
+          </details>}
           <label className="checkbox-label"><input type="checkbox" name="price_quantity_reviewed" />I verified the sell price per pack, pack breakdown and crew quantities for this line.</label>
           {(editError || (saveFailed && serverError)) && <div role="alert" className="error">{editError || serverError}</div>}
           <div className="template-actions template-editor-footer"><button className="primary" disabled={busy}>Save line</button><button className="secondary" value="next" disabled={busy}>Save and review next</button><button className="secondary" type="button" onClick={() => openLine(null)}>Cancel</button></div>

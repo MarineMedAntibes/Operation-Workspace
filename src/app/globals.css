@@ -227,6 +227,12 @@ dialog .draft-controls { padding: 14px 25px 0; }
   z-index: 1;
   background: white;
 }
+.template-colour-control { display: flex; align-items: center; gap: .5rem; }
+.template-colour-control .bag-colour-swatch { flex: 0 0 auto; width: 1.2rem; height: 1.2rem; border: 1px solid #455863; }
+.template-colour-control select { min-width: 0; }
+.template-bag-colour input[type="color"] { width: 4rem; height: 2.5rem; padding: .2rem; }
+.template-line-source { grid-column: 1 / -1; }
+.template-line-source p { margin-top: .35rem; }
 .template-editor-heading {
   top: 0;
   padding: 1rem 1.5rem;

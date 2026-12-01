@@ -113,11 +113,17 @@ try{
  await expect(editor).toBeVisible();
  await expect(editor.getByLabel("Matched catalogue product")).toBeDisabled();
  await editor.getByLabel("Primary supplier",{exact:true}).selectOption("vendor-demo");
+ const colour=editor.getByLabel("Bag colour",{exact:true});
+ await expect(editor.getByLabel("Custom colour",{exact:true})).toBeHidden();
+ await colour.selectOption("custom");
+ await expect(editor.getByLabel("Custom colour",{exact:true})).toBeVisible();
+ await colour.selectOption("#00b050");
  await page.getByLabel("Packs for 50 crew").fill("3");
  await page.getByRole("button",{name:"Save line",exact:true}).click();
  await expect(templateRows.first().getByText(/Primary supplier.*Example Medical Supply/)).toBeVisible();
  await templateRows.first().getByRole("button",{name:"Edit",exact:true}).click();
  await expect(editor.getByLabel("Primary supplier",{exact:true})).toHaveValue("vendor-demo");
+ await expect(editor.getByLabel("Bag colour",{exact:true})).toHaveValue("#00b050");
  await expect(editor.getByLabel("Matched catalogue product")).toHaveValue("");
  await editor.getByLabel("Matched catalogue product").selectOption("vp-demo");
  await editor.getByRole("button",{name:"Save line",exact:true}).click();
