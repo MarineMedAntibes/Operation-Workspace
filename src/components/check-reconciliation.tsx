@@ -2,7 +2,7 @@
 import { DraftActions, useDraftHistory } from "./draft-history";
 import { useState } from "react";
 import { matchingCandidates, parseDelimited, readXlsxSheets, reconciliationRows, reconciliationExpiry, type ReconciliationRow } from "@/lib/reconciliation";
-import { activeBatches, type StockSlot } from "@/lib/check-workflow";
+import { activeBatches, expiryText, type StockSlot } from "@/lib/check-workflow";
 import { checkItemsInWorkbookOrder } from "@/lib/workbook-order";
 import type { CheckPanelProps } from "./check-setup";
 
@@ -13,8 +13,11 @@ export default function CheckReconciliation({data,check,busy,command}:CheckPanel
   rows:[] as ReconciliationRow[],matches:{} as Record<number,string>,confirmed:{} as Record<number,boolean>,
  });
  const [error,setError]=useState("");
+ const [sourceCheckId,setSourceCheckId]=useState("");
  const {paste,name,sheets,sheet,skip,columns,rows,matches,confirmed}=history.value;
  const items=checkItemsInWorkbookOrder(data,check.id),count=rows.filter(r=>confirmed[r.row]&&matches[r.row]).length;
+ const priorChecks=data.kit_checks.filter(c=>c.id!==check.id&&c.vessel_id===check.vessel_id)
+  .sort((left,right)=>right.check_date.localeCompare(left.check_date));
  function edit(patch:Partial<typeof history.value>){history.edit(current=>({...current,...patch}));setError("");}
  function preview(source:string[][],patch:Partial<typeof history.value>={}){
   try{
@@ -24,6 +27,24 @@ export default function CheckReconciliation({data,check,busy,command}:CheckPanel
  }
  function editRow(row:number,patch:Partial<ReconciliationRow>){
   edit({rows:rows.map(r=>r.row===row?{...r,...patch}:r),confirmed:{...confirmed,[row]:false}});
+ }
+ function previewCheck(){
+  const source=priorChecks.find(c=>c.id===sourceCheckId);
+  if(!source)return;
+  const template=data.kit_templates.find(t=>t.id===source.template_id);
+  const inventory=checkItemsInWorkbookOrder(data,source.id).flatMap(item=>{
+   if(item.assessment_state==="not_applicable")return [];
+   const batches=activeBatches(data,item,"arrival");
+   const identity=String(item.attributes?.item_id||item.source_code);
+   if(!batches.length)return item.assessment_state==="reviewed" ? [[item.description,"0","",identity,item.location]] : [];
+   return batches.map(batch=>[item.description,String(batch.quantity),batch.no_expiry?"NED":expiryText(batch.expiry),identity,item.location]);
+  });
+  if(!inventory.length){setError("This check has no saved arrival stock or reviewed zero-stock lines.");return;}
+  if(rows.length&&!window.confirm("Replace the current reconciliation preview with the selected check?"))return;
+  preview([["description","quantity","expiry","item ID","bag"],...inventory],{
+   name:`Kit check ${source.check_date} · ${template?.name??source.template_id} · ${source.id}`,
+   paste:"",sheets:[],sheet:0,
+  });
  }
  async function apply(){if(busy||check.status!=="assessing"||!count)return;try{
   const groups=new Map<string,{item_id:string;slots:StockSlot[];expected_batch_ids:string[];source_rows:{row:number;description:string;quantity:number;expiry:string}[]}>();
@@ -47,6 +68,16 @@ export default function CheckReconciliation({data,check,busy,command}:CheckPanel
  <div className="workflow-actions"><DraftActions {...history} busy={busy} label="Inventory reconciliation draft"
   saveLabel={`Save ${count} confirmed matches`} saveDisabled={!count||check.status!=="assessing"} onSave={()=>void apply()}/></div>
  <fieldset disabled={busy}>
+ {priorChecks.length>0&&<div className="workflow-actions">
+  <label>Previous check on this vessel<select value={sourceCheckId} onChange={e=>setSourceCheckId(e.target.value)}>
+   <option value="">Choose a check</option>
+   {priorChecks.map(source=>{
+    const template=data.kit_templates.find(t=>t.id===source.template_id);
+    return <option key={source.id} value={source.id}>{source.check_date} · {template?.name??"Kit check"} · {template?.version??source.id}</option>;
+   })}
+  </select></label>
+  <button className="secondary" disabled={!sourceCheckId||check.status!=="assessing"} onClick={previewCheck}>Preview saved arrival stock</button>
+ </div>}
  <div className="workflow-form-grid"><label>Source name<input value={name} onChange={e=>edit({name:e.target.value})}/></label><label>Upload previous list<input type="file" accept=".xlsx,.csv,.tsv,.txt" onChange={async e=>{const file=e.target.files?.[0];if(!file)return;e.currentTarget.value="";try{if(file.size>10_000_000)throw new Error("Use files smaller than 10 MB.");if(file.name.toLowerCase().endsWith(".xlsx")){const result=readXlsxSheets(new Uint8Array(await file.arrayBuffer()));edit({name:file.name,sheets:result,sheet:0,rows:[],matches:{},confirmed:{}});}else{const text=await file.text();preview(parseDelimited(text),{name:file.name,paste:text,sheets:[],sheet:0});}}catch(err){setError(err instanceof Error?err.message:"Unable to open file");}}}/></label>
  {sheets.length>0&&<><label>Worksheet<select value={sheet} onChange={e=>edit({sheet:Number(e.target.value)})}>{sheets.map((s,n)=><option key={n} value={n}>{s.name}</option>)}</select></label><label>Skip title rows before column headings<input type="number" value={skip} min="0" onChange={e=>edit({skip:Number(e.target.value)})}/></label><button className="secondary" onClick={()=>preview([["description","quantity","expiry","item ID","bag"],...sheets[sheet].rows.slice(skip+1).map(row=>[row[columns.description]??"",row[columns.quantity]??"",row[columns.expiry]??"",row[columns.item_code]??"",row[columns.location]??""])])}>Preview worksheet</button>{Object.entries(columns).map(([key,value])=><label key={key}>{key.replaceAll("_"," ")} column<select value={value} onChange={e=>edit({columns:{...columns,[key]:Number(e.target.value)}})}>{Array.from({length:Math.max(5,sheets[sheet].rows[skip]?.length??0)},(_,n)=><option key={n} value={n}>{n+1}: {sheets[sheet].rows[skip]?.[n]??"(empty)"}</option>)}</select></label>)}<details><summary>First worksheet rows</summary><pre>{sheets[sheet].rows.slice(skip,skip+8).map(r=>r.join(" | ")).join("\n")}</pre></details></>}
  </div><label className="paste-inventory">Paste CSV or tab-separated columns: description, quantity, expiry, item ID (optional), bag (optional)<textarea rows={5} value={paste} onChange={e=>edit({paste:e.target.value})} placeholder={'description,quantity,expiry,item ID,bag\nSterile dressing,2,02/2028,,First aid bag'}/></label><div className="workflow-actions"><button className="secondary" onClick={()=>{try{preview(parseDelimited(paste));}catch(err){setError(String(err));}}}>Preview pasted rows</button></div>

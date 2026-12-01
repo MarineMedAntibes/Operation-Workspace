@@ -127,6 +127,11 @@ try{
  await expect(page.getByText(/QA bulk review/).first()).toBeVisible();
  await page.getByRole("tab",{name:"Arrival check",exact:true}).click();
  await expect(page.getByLabel("Jump to item").locator("option")).toHaveCount(2);
+ await page.getByRole("tab",{name:"Reconciliation",exact:true}).click();
+ await page.getByLabel("Previous check on this vessel").selectOption({index:1});
+ await page.getByRole("button",{name:"Preview saved arrival stock"}).click();
+ await expect(page.getByLabel("Packs row 2")).toHaveValue("0");
+ await expect(page.getByRole("button",{name:"Save 0 confirmed matches"})).toBeDisabled();
  assertNoErrors();console.log(JSON.stringify({result:"passed",check_lines:count,reconciliation:"confirmed only",quote_revision:"preserved",invoice_tracker:"paid",bulk_template:"reviewed, deleted and published",screenshots:[".qa/arrival-desktop.png",".qa/arrival-mobile.png"]}));
 }catch(error){await page.screenshot({path:".qa/workflow-failure.png",fullPage:true});throw error;}finally{await browser.close();}
 function assertNoErrors(){if(errors.length)throw new Error(errors.join("\n"));}
