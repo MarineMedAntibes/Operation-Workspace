@@ -156,27 +156,43 @@ export default function FastCheckLines(props:Props){
      {name} {items.filter(isComplete).length}/{items.length}
     </button>)}
    </div>
-   <details className="kit-bag-picker">
-    <summary>{bag===null?"Browse bags":bag||"Unassigned bag"}</summary>
-    <div className="template-actions" role="group" aria-label="Kit bags">
-     <button type="button" className={bag===null?"primary":"secondary"} disabled={navigationLocked} onClick={()=>{setBag(null);setSearch("");}}>All bags</button>
-     {[...bags].map(([location,items])=><button type="button" key={location} className={bag===location?"primary":"secondary"} aria-pressed={bag===location} disabled={navigationLocked}
+   <section className="kit-bag-picker" aria-label="Kit bags">
+    <h3>Kit bags</h3>
+    <div className="kit-bag-cards">
+     <button type="button" className="secondary kit-bag-card" aria-pressed={bag===null} disabled={navigationLocked} onClick={()=>{setBag(null);setSearch("");}}>
+      <strong>All bags</strong><small>{complete} of {order.length} complete</small>
+     </button>
+     {[...bags].map(([location,items])=><button type="button" key={location} className="secondary kit-bag-card" aria-pressed={bag===location} disabled={navigationLocked}
       onClick={()=>{go(items.find(item=>!isComplete(item))??items[0]);setBag(location);}}>
-      <span className="bag-colour-swatch" style={{backgroundColor:bagColour(items[0])}} aria-hidden="true" />{location||"Unassigned bag"} {items.filter(isComplete).length}/{items.length}
+      <strong><span className="bag-colour-swatch" style={{backgroundColor:bagColour(items[0])}} aria-hidden="true" />{location||"Unassigned bag"}</strong>
+      <small>{items.filter(isComplete).length} of {items.length} complete</small>
      </button>)}
     </div>
-   </details>
+   </section>
    <div className="guided-jump">
-    <label>Find an item<input aria-label="Find kit item" placeholder="Item ID, name or bag" value={search} onChange={e=>setSearch(e.target.value)}/></label>
-    <label>Jump to item<select aria-label="Jump to item" value={searching?"":current?.id??""} disabled={navigationLocked||!options.length}
+    <div>
+     <label>Find an item<input aria-label="Find kit item" placeholder="Item ID, name or bag" value={search} onChange={e=>setSearch(e.target.value)}
+      onKeyDown={e=>{
+       if(e.key==="Escape")setSearch("");
+       if(e.key==="Enter"&&searching&&options.length===1&&!navigationLocked)go(options[0]);
+      }}/></label>
+     {searching&&<div className="kit-search-results">
+      <p role="status">{options.length ? `${options.length} matching ${options.length===1?"item":"items"}` : "No matching items."}</p>
+      {options.length>0&&<ul aria-label="Matching kit items">{options.map(item=><li key={item.id}>
+       <button type="button" disabled={navigationLocked} onClick={()=>go(item)}>
+        <strong>{item.description}</strong><small>{String(item.attributes?.item_id||item.source_code)} · {item.location||"Unassigned bag"}</small>
+       </button>
+      </li>)}</ul>}
+     </div>}
+    </div>
+    {!searching&&<label>Jump to item<select aria-label="Jump to item" value={current?.id??""} disabled={navigationLocked||!options.length}
      onChange={e=>go(order.find(item=>item.id===e.target.value))}>
-     {(searching||!current)&&<option value="" disabled>{options.length?`Choose from ${options.length} results`:"No matching items"}</option>}
+     {!current&&<option value="" disabled>No kit items</option>}
      {options.map(item=><option key={item.id} value={item.id}>
       {isComplete(item)?"Complete":"Open"} · {String(item.attributes?.item_id||item.source_code)} · {item.description} · {item.location}
      </option>)}
-    </select></label>
+    </select></label>}
    </div>
-   {search&&!options.length&&<p role="status">No matching items.</p>}
    {canBulkEdit&&<details className="bulk-item-list">
     <summary>Select multiple items ({selectedItems.length} selected)</summary>
     <div className="bulk-line-actions">

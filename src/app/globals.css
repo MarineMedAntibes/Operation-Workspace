@@ -88,7 +88,7 @@ dialog .draft-controls { padding: 14px 25px 0; }
 @media (max-width: 1100px) { .expiry-slots { grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); } }
 
 .guided-check .fast-toolbar { position: static; margin-bottom: 16px; }
-.guided-check .guided-jump { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr); margin-top: 16px; }
+.guided-check .guided-jump { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); align-items: start; margin-top: 16px; }
 .guided-jump label { display: grid; gap: 6px; min-width: 0; }
 .guided-jump input, .guided-jump select { width: 100%; }
 .guided-bag-label { display: flex; align-items: center; margin-top: 6px; }
@@ -177,9 +177,27 @@ dialog .draft-controls { padding: 14px 25px 0; }
 .check-status-banner > div { font-size: 1.1rem; }
 .check-status-banner .badge { font-size: 1rem; padding: .45rem .75rem; }
 .check-status-banner > small { font-size: .95rem; }
-.kit-bag-picker { margin-block: .75rem; }
-.kit-bag-picker summary { font-weight: 700; }
-.kit-bag-picker .template-actions { margin-top: .65rem; max-height: 12rem; overflow: auto; }
+.kit-bag-picker { margin-top: 1rem; }
+.kit-bag-cards {
+  display: flex;
+  gap: .5rem;
+  overflow-x: auto;
+  padding: .5rem .25rem;
+}
+.kit-bag-card {
+  min-width: 8rem;
+  display: grid;
+  justify-items: start;
+  text-align: left;
+  gap: .2rem;
+}
+.kit-bag-card[aria-pressed="true"] { border-color: var(--green); background: #e7f0ec; }
+.kit-bag-card strong { display: flex; align-items: center; gap: .35rem; }
+.kit-search-results { margin-top: .4rem; border: 1px solid var(--line); border-radius: 8px; }
+.kit-search-results p { padding: .5rem .75rem; font-size: .85rem; color: var(--muted); }
+.kit-search-results ul { list-style: none; margin: 0; padding: .25rem; max-height: 15rem; overflow-y: auto; }
+.kit-search-results button { width: 100%; display: block; border: 0; border-radius: 5px; padding: .55rem; background: white; color: var(--ink); text-align: left; }
+.kit-search-results button:hover:enabled { background: #e7f0ec; }
 .template-edit-section {
   grid-column: 1 / -1;
   min-width: 0;

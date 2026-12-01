@@ -52,12 +52,13 @@ try{
  const ids=(await jump.locator("option").evaluateAll(options=>options.map(option=>option.value))).filter(Boolean);
  const count=ids.length;
  await page.getByLabel("Find kit item").fill("DEMO-01 first aid");
- await expect(jump.locator("option:not([disabled])")).toHaveCount(1);
- await jump.selectOption(ids[0]);
- await page.getByText("Browse bags",{exact:true}).click();
+ const searchResults=page.getByRole("list",{name:"Matching kit items"});
+ await expect(searchResults.getByRole("button")).toHaveCount(1);
+ await searchResults.getByRole("button").click();
+ await expect(jump).toHaveValue(ids[0]);
  await page.getByRole("button",{name:/Equipment bag/}).click();
  await expect(jump.locator("option")).toHaveCount(2);
- await page.getByRole("button",{name:"All bags",exact:true}).click();
+ await page.getByRole("button",{name:/^All bags/}).click();
  const firstCard=cards.first();
  await jump.selectOption(ids[0]);
  const firstPacks=firstCard.locator('input[type="number"]').first();
