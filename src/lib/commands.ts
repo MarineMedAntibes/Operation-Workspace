@@ -53,6 +53,9 @@ export const schemas = {
   update_vendor_product: product.extend({ id: text }),
   create_check: z.object({ vessel_id: text, template_id: text, check_date: z.iso.date(), job_type: z.enum(["Routine Refill", "Category Swap", "Restructure", "New Build"]) }),
   change_check_template: z.object({ check_id: text, expected_template_id: text, template_id: text }),
+  archive_kit_check: z.object({ check_id: text }),
+  restore_kit_check: z.object({ check_id: text }),
+  delete_kit_check: z.object({ check_id: text }),
   add_batch: z.object({ item_id: text, quantity: z.coerce.number().int().positive().max(100000), expiry: z.union([z.iso.date(), z.literal("")]).default(""), no_expiry: z.boolean().default(false), notes: optional }).refine((v) => v.no_expiry ? !v.expiry : !!v.expiry && v.expiry.endsWith("-01"), "Enter an expiry month or select no expiry."),
   mark_assessed: z.object({ item_id: text, state: z.enum(["reviewed", "not_applicable"]) }),
   create_quote: z.object({ check_id: text, assessment_fee: z.coerce.number().min(0).max(1000000) }),
@@ -78,6 +81,12 @@ export function canChangeCheckTemplate(data: Workspace, check: Workspace["kit_ch
       ["edited_at", "source_override_add_packs", "original_dose_route", "original_uses", "original_side_effects"].some(key => Object.hasOwn(item.attributes ?? {}, key)) ||
       data.batches.some(batch => batch.check_item_id === item.id)
     ));
+}
+
+export function canDeleteKitCheck(data: Workspace, check: Workspace["kit_checks"][number]) {
+  return canChangeCheckTemplate(data, check) && !check.notes && !check.attributes?.workflow &&
+    !data.legacy_items?.some(item => item.check_id === check.id) &&
+    !data.invoices?.some(invoice => invoice.check_id === check.id);
 }
 
 function applyParentPrice(line: Workspace["template_items"][number], price: number) {
@@ -333,6 +342,17 @@ export function applyDemoCommand(original: Workspace, input: unknown): Workspace
       data.check_items = data.check_items.filter(item => item.check_id !== existing.id);
     } else data.kit_checks.push(check);
     for (const item of templateItems) data.check_items.push({ id: crypto.randomUUID(), check_id: check.id, template_item_id: item.id, source_code: item.source_code, description: item.description, location: item.location, pack_description: item.pack_description, required_packs: requiredPacks(item.baseline_packs, item.scaling, check.crew, templateMaximumPacks(item.attributes)), unit_price: item.unit_price, assessment_state: "unreviewed", attributes: structuredClone(item.attributes), kill_line: false });
+  } else if (action === "archive_kit_check" || action === "restore_kit_check" || action === "delete_kit_check") {
+    const check = data.kit_checks.find(row => row.id === p.check_id);
+    if (!check) throw new Error("Kit check not found.");
+    check.attributes ??= {};
+    if (action === "archive_kit_check") check.attributes.archived_at ??= new Date().toISOString();
+    else if (action === "restore_kit_check") delete check.attributes.archived_at;
+    else {
+      if (!canDeleteKitCheck(data, check)) throw new Error("This check has saved work or documents. Archive it to keep its records.");
+      data.kit_checks = data.kit_checks.filter(row => row.id !== check.id);
+      data.check_items = data.check_items.filter(row => row.check_id !== check.id);
+    }
   } else {
     const item = data.check_items.find((i) => i.id === p.item_id);
     const check = data.kit_checks.find((c) => c.id === (item?.check_id ?? p.check_id));

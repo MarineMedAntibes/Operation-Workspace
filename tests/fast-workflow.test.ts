@@ -71,6 +71,16 @@ test("three-slot saves are atomic, preserve correction history and reject stale 
   await db.query("insert into storage.objects values ('kit-check-attachments',$1)",[`${draft}/oxygen/certificate.pdf`]);
   await assert.rejects(()=>db.query("insert into storage.objects values ('kit-check-attachments',$1)",[`${draft}/wrong/certificate.pdf`]),/row-level security/);
   assert.equal((await db.query("select name from storage.objects")).rows.length,1);
+  const manage=(action:string,checkId:string)=>db.query("select public.manage_kit_check($1,$2::jsonb)",[action,JSON.stringify({check_id:checkId})]);
+  await assert.rejects(()=>manage("delete_kit_check",draft),/has saved work or documents/);
+  await assert.rejects(()=>manage("delete_kit_check",check),/has saved work or documents/);
+  await manage("archive_kit_check",check);
+  assert.ok((await db.query("select id from public.kit_checks where id=$1 and attributes ? 'archived_at'",[check])).rows.length);
+  await manage("restore_kit_check",check);
+  assert.equal((await db.query("select id from public.kit_checks where id=$1 and attributes ? 'archived_at'",[check])).rows.length,0);
+  const empty=await id("select public.workspace_command('create_check',$1::jsonb) as id",[JSON.stringify({vessel_id:vessel,template_id:template,check_date:"2026-11-20",job_type:"Routine Refill"})]);
+  await manage("delete_kit_check",empty);
+  assert.equal((await db.query("select id from public.kit_checks where id=$1",[empty])).rows.length,0);
   await db.exec("reset role; set role anon");
   assert.equal((await db.query("select name from storage.objects")).rows.length,0);
 

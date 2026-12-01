@@ -5,7 +5,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { Anchor, ArrowDownToLine, ArrowRight, Box, Check, ChevronRight, ClipboardCheck, Compass, FileText, LayoutDashboard, LogOut, Package, Plus, Search, Ship, ShoppingBag, Users, X, TrendingUp } from "lucide-react";
 import type { Batch, CheckItem, Client, KitCheck, Vendor, VendorProduct, Vessel, Workspace } from "@/lib/types";
 import { addMonths, euros, quantities } from "@/lib/rules";
-import { applyDemoCommand, type Action } from "@/lib/commands";
+import { applyDemoCommand, canDeleteKitCheck, type Action } from "@/lib/commands";
 import { signOut } from "@/app/login/actions";
 import { DEMO_STORAGE_KEY } from "@/lib/demo";
 import DraftForm from "./draft-form";
@@ -68,6 +68,7 @@ export default function WorkspaceApp({ initial, demo }: { initial: Workspace; de
   const [selected, setSelected] = useState<string | null>(null);
   const [tab, setTab] = useState("Assessment");
   const [search, setSearch] = useState("");
+  const [showArchivedChecks, setShowArchivedChecks] = useState(false);
   const [modal, setModal] = useState<Modal | null>(null);
   const [directory, setDirectory] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -217,9 +218,10 @@ export default function WorkspaceApp({ initial, demo }: { initial: Workspace; de
       ] });
   }
 
-  const activeChecks = data.kit_checks.filter((c) => c.status !== "complete");
-  const totalOutstanding = data.check_items.reduce((sum, item) => sum + (data.kit_checks.some((c) => c.id === item.check_id && c.status === "packing") ? quantities(item, data.batches).outstanding : 0), 0);
+  const activeChecks = data.kit_checks.filter((c) => c.status !== "complete" && !c.attributes?.archived_at);
+  const totalOutstanding = data.check_items.reduce((sum, item) => sum + (activeChecks.some((c) => c.id === item.check_id && c.status === "packing") ? quantities(item, data.batches).outstanding : 0), 0);
   const sortedChecks = [...data.kit_checks].sort((a, b) => b.check_date.localeCompare(a.check_date));
+  const archivedCheck = !!check?.attributes?.archived_at;
   const latestCompleted = new Map<string, KitCheck>();
   for (const c of sortedChecks.filter((c) => c.status === "complete" && c.attributes?.forecast_eligible !== false && c.attributes?.review_required !== true)) {
     const template = data.kit_templates.find((t) => t.id === c.template_id);
@@ -238,7 +240,7 @@ export default function WorkspaceApp({ initial, demo }: { initial: Workspace; de
   });
 
   function CheckRows({ rows }: { rows: KitCheck[] }) {
-    return <div className="table-wrap"><table><thead><tr><th>Vessel / client</th><th>Kit</th><th>Check date</th><th>Stage</th><th /></tr></thead><tbody>{rows.map((c) => <tr key={c.id} onClick={() => openCheck(c)}><td><button className="text-button" onClick={() => openCheck(c)}>{vesselName(c.vessel_id)}</button><small>{clientName(c.client_id)}</small></td><td>{data.kit_templates.find((t) => t.id === c.template_id)?.category}<small>{c.job_type}</small></td><td>{shortDate(c.check_date)}</td><td><span className={`badge ${c.status}`}>{statusLabel[c.status]}</span>{c.attributes?.review_required ? <small>Import review required</small> : null}</td><td><ChevronRight size={16} /></td></tr>)}</tbody></table>{rows.length === 0 && <div className="empty"><ClipboardCheck /><h3>No checks here yet</h3><p>Start a check to generate its assessment list.</p><button className="primary" onClick={newCheck}>Start a kit check</button></div>}</div>;
+    return <div className="table-wrap"><table><thead><tr><th>Vessel / client</th><th>Kit</th><th>Check date</th><th>Stage</th><th /></tr></thead><tbody>{rows.map((c) => <tr key={c.id} onClick={() => openCheck(c)}><td><button className="text-button" onClick={() => openCheck(c)}>{vesselName(c.vessel_id)}</button><small>{clientName(c.client_id)}</small></td><td>{data.kit_templates.find((t) => t.id === c.template_id)?.category}<small>{c.job_type}</small></td><td>{shortDate(c.check_date)}</td><td><span className={`badge ${c.status}`}>{c.attributes?.archived_at ? "Archived" : statusLabel[c.status]}</span>{c.attributes?.review_required ? <small>Import review required</small> : null}</td><td><ChevronRight size={16} /></td></tr>)}</tbody></table>{rows.length === 0 && <div className="empty"><ClipboardCheck /><h3>No checks here yet</h3><p>Start a check to generate its assessment list.</p><button className="primary" onClick={newCheck}>Start a kit check</button></div>}</div>;
   }
 
   const staffName = data.staff_profile?.name ?? "Staff workspace";
@@ -265,16 +267,31 @@ export default function WorkspaceApp({ initial, demo }: { initial: Workspace; de
         </section>}
 
         {page === "Overview" && <>
-          <div className="stats"><Stat label="ACTIVE KIT CHECKS" value={activeChecks.length} detail="Across all workflow stages" icon={<ClipboardCheck />} /><Stat label="AWAITING APPROVAL" value={data.kit_checks.filter((c) => c.status === "awaiting_approval").length} detail="Quotes ready for a decision" icon={<FileText />} /><Stat label="PACKS OUTSTANDING" value={totalOutstanding} detail="On approved kit checks" icon={<Box />} /><Stat label="VESSELS IN YOUR CARE" value={data.vessels.length} detail={`${data.clients.length} connected clients`} icon={<Ship />} /></div>
-          <div className="overview-grid"><section className="panel"><div className="section-heading"><div><span className="eyebrow">WORK IN PROGRESS</span><h2>Current kit checks</h2></div><button className="text-button" onClick={() => navigate("Kit checks")}>View all <ArrowRight size={15} /></button></div><CheckRows rows={sortedChecks.filter((c) => c.status !== "complete").slice(0, 6)} /></section><section className="panel next-step"><span className="round-icon"><Anchor /></span><span className="eyebrow">A CONNECTED WORKFLOW</span><h2>One check.<br />Every detail.</h2><p>Assess what is on board, prepare a quote, and record each batch as your team packs.</p><ol><li>Assess existing stock</li><li>Review and approve the quote</li><li>Pack in stages</li><li>Review final kit contents</li></ol><button className="secondary" onClick={newCheck}>Start a check <ArrowRight size={15} /></button></section></div>
+          <div className="stats"><Stat label="ACTIVE KIT CHECKS" value={activeChecks.length} detail="Across all workflow stages" icon={<ClipboardCheck />} /><Stat label="AWAITING APPROVAL" value={activeChecks.filter((c) => c.status === "awaiting_approval").length} detail="Quotes ready for a decision" icon={<FileText />} /><Stat label="PACKS OUTSTANDING" value={totalOutstanding} detail="On approved kit checks" icon={<Box />} /><Stat label="VESSELS IN YOUR CARE" value={data.vessels.length} detail={`${data.clients.length} connected clients`} icon={<Ship />} /></div>
+          <div className="overview-grid"><section className="panel"><div className="section-heading"><div><span className="eyebrow">WORK IN PROGRESS</span><h2>Current kit checks</h2></div><button className="text-button" onClick={() => navigate("Kit checks")}>View all <ArrowRight size={15} /></button></div><CheckRows rows={sortedChecks.filter((c) => c.status !== "complete" && !c.attributes?.archived_at).slice(0, 6)} /></section><section className="panel next-step"><span className="round-icon"><Anchor /></span><span className="eyebrow">A CONNECTED WORKFLOW</span><h2>One check.<br />Every detail.</h2><p>Assess what is on board, prepare a quote, and record each batch as your team packs.</p><ol><li>Assess existing stock</li><li>Review and approve the quote</li><li>Pack in stages</li><li>Review final kit contents</li></ol><button className="secondary" onClick={newCheck}>Start a check <ArrowRight size={15} /></button></section></div>
           <div className="planning-strip"><TrendingUp /><div><h3>Next season starts with what you pack today.</h3><p>Completed kit contents feed your monthly replacement forecast.</p></div><button className="text-button" onClick={() => navigate("Forecast")}>Open forecast <ArrowRight size={16} /></button></div>
         </>}
 
-        {page === "Kit checks" && !check && <section className="panel"><Toolbar search={search} setSearch={setSearch} placeholder="Search vessel or client…" /><CheckRows rows={sortedChecks.filter((c) => matches(`${vesselName(c.vessel_id)} ${clientName(c.client_id)} ${statusLabel[c.status]}`))} /></section>}
+        {page === "Kit checks" && !check && <section className="panel"><Toolbar search={search} setSearch={setSearch} placeholder="Search vessel or client…" action={<label className="checkbox-label"><input type="checkbox" checked={showArchivedChecks} onChange={event => setShowArchivedChecks(event.target.checked)} />Show archived checks</label>} /><CheckRows rows={sortedChecks.filter((c) => (showArchivedChecks || !c.attributes?.archived_at) && matches(`${vesselName(c.vessel_id)} ${clientName(c.client_id)} ${statusLabel[c.status]}`))} /></section>}
 
         {check && <>
-          <ImportReview check={check} busy={busy} onReview={() => setModal({ title: "Record review of imported workbook", action: "acknowledge_import_review", fixed: { check_id: check.id }, fields: [{ name: "reason", label: "What was checked / remaining actions" }] })} /><div className="check-summary"><div><span className={`badge ${check.status}`}>{statusLabel[check.status]}</span><span>{data.kit_templates.find((t) => t.id === check.template_id)?.name}</span><span>Coverage until {shortDate(check.valid_until)}</span></div><small>Template and item prices are retained on this check.</small></div>
-          <CheckWorkspace data={data} check={check} busy={busy} command={command} tab={tab} setTab={setTab} edit={editCheckItem} demo={demo} serverError={error} />
+          {!archivedCheck && <ImportReview check={check} busy={busy} onReview={() => setModal({ title: "Record review of imported workbook", action: "acknowledge_import_review", fixed: { check_id: check.id }, fields: [{ name: "reason", label: "What was checked / remaining actions" }] })} />}<div className="check-summary"><div><span className={`badge ${check.status}`}>{statusLabel[check.status]}</span><span>{data.kit_templates.find((t) => t.id === check.template_id)?.name}</span><span>Coverage until {shortDate(check.valid_until)}</span></div><small>Template and item prices are retained on this check.</small></div>
+          <div className="check-summary">
+            <div>
+              {archivedCheck ? <>
+                <span className="badge">Archived</span>
+                <button className="secondary" disabled={busy} onClick={() => void command("restore_kit_check", { check_id: check.id })}>Restore check</button>
+              </> : <button className="secondary" disabled={busy} onClick={() => {
+                if (window.confirm("Archive this kit check? You can restore it from the kit-check list.")) void command("archive_kit_check", { check_id: check.id });
+              }}>Archive check</button>}
+              {canDeleteKitCheck(data, check) && <button className="secondary" disabled={busy} onClick={async () => {
+                if (!window.confirm("Permanently delete this empty kit check and its generated item list? This cannot be undone.")) return;
+                if (await command("delete_kit_check", { check_id: check.id })) setSelected(null);
+              }}>Delete empty check</button>}
+            </div>
+            {archivedCheck && <p>Restore this check to reopen its workflow.</p>}
+          </div>
+          {!archivedCheck && <CheckWorkspace data={data} check={check} busy={busy} command={command} tab={tab} setTab={setTab} edit={editCheckItem} demo={demo} serverError={error} />}
         </>}
 
         {page === "Import review" && <section className="panel"><Toolbar search={search} setSearch={setSearch} placeholder="Search source file, vessel or issue..." /><div className="info">Source manifests preserve which files were imported or deferred. A manifest is not a completed assessment. Files with missing dates, conflicting versions or unsupported layouts stay here for review.</div><div className="table-wrap"><table><thead><tr><th>Vessel / source</th><th>Import status</th><th>Issues / notes</th></tr></thead><tbody>{(data.import_sources ?? []).filter((source) => matches(`${source.vessel_name} ${source.source_path} ${JSON.stringify(source.attributes)}`)).map((source) => <tr key={source.id}><td><strong>{source.vessel_name}</strong><small>{source.source_path}</small></td><td><span className="badge">{source.status.replaceAll("_", " ")}</span></td><td>{String(source.attributes.summary ?? source.attributes.reason ?? "")}<details><summary>Source metadata</summary><dl>{Object.entries(source.attributes).map(([key, value]) => <div key={key}><dt>{key.replaceAll("_", " ")}</dt><dd>{typeof value === "string" ? value : JSON.stringify(value)}</dd></div>)}</dl></details></td></tr>)}</tbody></table></div></section>}

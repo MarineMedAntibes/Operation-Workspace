@@ -15,6 +15,12 @@ export async function POST(request: Request) {
     const db = await supabase();
     const { data: { user } } = await db.auth.getUser();
     if (!user) return NextResponse.json({ error: "Sign in required." }, { status: 401 });
+    if (["archive_kit_check", "restore_kit_check", "delete_kit_check"].includes(command.action)) {
+      const { error } = await db.rpc("manage_kit_check", command);
+      if (error?.code === "PGRST202") return NextResponse.json({ error: "Apply the kit-check lifecycle migration in Supabase first." }, { status: 503 });
+      if (error) return NextResponse.json({ error: error.message }, { status: 400 });
+      return NextResponse.json(await loadWorkspace({ db, user }), { headers: { "Cache-Control": "no-store" } });
+    }
     if (command.action === "change_check_template") {
       const { error } = await db.rpc("change_check_template", { payload: command.payload });
       if (error?.code === "PGRST202") return NextResponse.json({ error: "Apply the check setup migration in Supabase first." }, { status: 503 });

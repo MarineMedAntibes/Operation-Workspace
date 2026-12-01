@@ -132,6 +132,18 @@ try{
  await page.getByRole("button",{name:"Preview saved arrival stock"}).click();
  await expect(page.getByLabel("Packs row 2")).toHaveValue("0");
  await expect(page.getByRole("button",{name:"Save 0 confirmed matches"})).toBeDisabled();
+ await page.getByRole("button",{name:"Archive check",exact:true}).click();
+ await expect(page.getByRole("button",{name:"Restore check",exact:true})).toBeVisible();
+ await page.getByRole("button",{name:/All checks/}).click();
+ await expect(page.getByText("Archived",{exact:true})).toHaveCount(0);
+ await page.getByLabel("Show archived checks").check();
+ const archivedRow=page.getByRole("row").filter({hasText:"Archived"});
+ await archivedRow.getByRole("button",{name:"Northern Light",exact:true}).click();
+ await page.getByRole("button",{name:"Restore check",exact:true}).click();
+ await expect(page.getByRole("button",{name:"Archive check",exact:true})).toBeVisible();
+ await page.getByRole("button",{name:"Delete empty check",exact:true}).click();
+ await expect(page.getByRole("button",{name:/All checks/})).toHaveCount(0);
+ await expect(page.getByRole("button",{name:"Northern Light",exact:true})).toHaveCount(1);
  assertNoErrors();console.log(JSON.stringify({result:"passed",check_lines:count,reconciliation:"confirmed only",quote_revision:"preserved",invoice_tracker:"paid",bulk_template:"reviewed, deleted and published",screenshots:[".qa/arrival-desktop.png",".qa/arrival-mobile.png"]}));
 }catch(error){await page.screenshot({path:".qa/workflow-failure.png",fullPage:true});throw error;}finally{await browser.close();}
 function assertNoErrors(){if(errors.length)throw new Error(errors.join("\n"));}
