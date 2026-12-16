@@ -1,8 +1,7 @@
 import { PDFDocument, StandardFonts, rgb, type PDFFont } from "pdf-lib";
 import { bagColour } from "./bag-colour";
-import { expiryText } from "./check-workflow";
-import { replacedItemRows } from "./check-document-data";
-import { euros, quantities } from "./rules";
+import { directoryHeaders, directoryRows, replacedItemRows } from "./check-document-data";
+import { crewBand, euros } from "./rules";
 import type { Workspace } from "./types";
 import { checkItemsInWorkbookOrder } from "./workbook-order";
 
@@ -18,6 +17,10 @@ const muted = rgb(.30,.39,.42);
 const pale = rgb(.93,.96,.95);
 const white = rgb(1,1,1);
 const margin = 36;
+const navy = rgb(.10,.15,.27);
+const red = rgb(.72,.01,.01);
+const contact = "16 Avenue Thiers, 06600 Antibes, France · Port Vauban · info@marinemedantibes.com · +33 (0) 4 92 93 05 61";
+export const checkPrintAssets = {logo:"/print/marine-medical-logo.png",qr:"/print/kit-directory-qr.png"};
 
 function compatible(value: unknown, font: PDFFont) {
   return [...String(value ?? "").replace(/[\r\n\t]+/g," ")].map(character => {
@@ -46,7 +49,7 @@ function wrap(value: unknown, width: number, font: PDFFont, size: number) {
   return [...lines,line];
 }
 
-export async function buildCheckPdf(data: Workspace, checkId: string, kind: CheckPdfType) {
+export async function buildCheckPdf(data: Workspace, checkId: string, kind: CheckPdfType, assets: {logo?:Uint8Array; qr?:Uint8Array} = {}) {
   const check = data.kit_checks.find(row=>row.id===checkId);
   if (!check) throw new Error("Kit check not found.");
   const vessel = data.vessels.find(row=>row.id===check.vessel_id);
@@ -56,7 +59,9 @@ export async function buildCheckPdf(data: Workspace, checkId: string, kind: Chec
   const document = await PDFDocument.create();
   const normal = await document.embedFont(StandardFonts.Helvetica);
   const bold = await document.embedFont(StandardFonts.HelveticaBold);
-  const [width,height] = kind==="certificate" ? [595,842] : [842,595];
+  const logo=assets.logo ? await document.embedPng(assets.logo) : undefined;
+  const qr=assets.qr&&kind==="directory" ? await document.embedPng(assets.qr) : undefined;
+  const [width,height] = kind==="certificate" ? [595,842] : kind==="directory" ? [1191,842] : [842,595];
   const contentWidth = width-margin*2;
   document.setTitle(checkPdfTitles[kind]);
   document.setAuthor("Marine Medical Antibes");
@@ -65,14 +70,29 @@ export async function buildCheckPdf(data: Workspace, checkId: string, kind: Chec
   function draw(value: unknown,x:number,baseline:number,size=10,font=normal,color=ink) {
     page.drawText(compatible(value,font),{x,y:baseline,size,font,color});
   }
+  function centred(value: unknown,baseline:number,size:number,font=normal,color=ink) {
+    const text=compatible(value,font);
+    draw(text,(width-font.widthOfTextAtSize(text,size))/2,baseline,size,font,color);
+  }
   function header() {
-    page.drawRectangle({x:0,y:height-112,width,height:112,color:ink});
-    draw("MARINE MEDICAL ANTIBES",margin,height-28,10,bold,white);
-    draw(checkPdfTitles[kind],margin,height-62,24,bold,white);
-    const details = wrap(vessel?.name || "Vessel not recorded",contentWidth,normal,12);
-    details.slice(0,2).forEach((line,index)=>draw(line,margin,height-83-index*15,12,normal,white));
-    y=height-136;
-    draw(`Check date ${check!.check_date}   |   Coverage until ${check!.valid_until}   |   Crew ${check!.crew}`,margin,y,10,normal,muted);
+    page.drawRectangle({x:0,y:height-82,width,height:82,color:kind==="certificate"?red:navy});
+    if (logo) {
+      const size=logo.scaleToFit(206,48);
+      page.drawImage(logo,{x:(width-size.width)/2,y:height-13-size.height,...size});
+    } else centred("MARINE MEDICAL ANTIBES",height-43,16,bold,white);
+    page.drawRectangle({x:0,y:height-82,width,height:18,color:navy});
+    centred(contact,height-76,kind==="certificate"?8:10,normal,white);
+    const details = wrap(vessel?.name || "Vessel not recorded",contentWidth-180,bold,23);
+    details.slice(0,2).forEach((line,index)=>centred(line,height-113-index*23,23,bold,navy));
+    const titleY=height-(details.length>1?158:137);
+    centred(checkPdfTitles[kind].toUpperCase(),titleY,13,bold,navy);
+    y=titleY-20;
+    if(qr) {
+      const size=qr.scaleToFit(92,120);
+      page.drawImage(qr,{x:margin,y:y-17,...size});
+      page.drawImage(qr,{x:width-margin-size.width,y:y-17,...size});
+    }
+    centred(`Check date ${check!.check_date}   |   Coverage until ${check!.valid_until}   |   Crew ${check!.crew}`,y,10,normal,muted);
     y-=24;
   }
   function nextPage() {
@@ -89,6 +109,10 @@ export async function buildCheckPdf(data: Workspace, checkId: string, kind: Chec
       ["Vessel",vessel?.name],["Client",client?.name],["Registration flag",vessel?.flag_state],
       ["Kit template",template?.name],["Template version",template?.version],
       ["Certificate reference",workflow?.certificate_number],["Assessor",workflow?.assessor??check.attributes?.assessor],
+      ["Framework / category",template&&`${template.framework} · ${template.category}`],
+      ["Crew coverage",`Up to ${crewBand(check.crew)} crew`],
+      ["Workbook reference",checkItemsInWorkbookOrder(data,check.id).find(item=>typeof item.attributes?.regulation_basis==="string")?.attributes?.regulation_basis],
+      ["Issue date","Pending"],["Coverage expiry",check.valid_until],
     ];
     for (const [label,value] of fields) {
       const lines=wrap(value||"Pending",contentWidth-155,normal,11);
@@ -98,30 +122,26 @@ export async function buildCheckPdf(data: Workspace, checkId: string, kind: Chec
       y-=Math.max(32,lines.length*15+8);
     }
     if(y<125)nextPage();
-    draw("Assessor signature",margin,y-18,10,bold);
-    page.drawLine({start:{x:margin+150,y:y-20},end:{x:width-margin,y:y-20},thickness:.6,color:muted});
-    draw("For review before signing and issuing.",margin,y-51,10,normal,muted);
+    const signatureWidth=contentWidth*.54, stampX=margin+signatureWidth+16;
+    page.drawRectangle({x:margin,y:y-48,width:signatureWidth,height:48,borderWidth:.6,borderColor:muted});
+    page.drawRectangle({x:stampX,y:y-48,width:contentWidth-signatureWidth-16,height:48,borderWidth:.6,borderColor:muted});
+    draw("Assessor signature",margin+8,y-15,10,bold);
+    draw("Official stamp",stampX+8,y-15,10,bold);
   } else {
     const columns = kind==="directory" ?
-      [["Item ID",125],["Item",240],["Pack breakdown",135],["Packs",55],["Expiry groups",215]] as const :
+      directoryHeaders.map((label,index)=>[label,[96,142,108,165,161,38,104,100,85,120][index]] as const) :
       [["Item ID",110],["Item",245],["Kept",55],["Removed",60],["To add",62],["Supplied",60],["Price / pack",85],["Planned value",93]] as const;
     function tableHeader() {
-      page.drawRectangle({x:margin,y:y-19,width:contentWidth,height:23,color:pale});
+      page.drawRectangle({x:margin,y:y-19,width:contentWidth,height:23,color:kind==="directory"?navy:pale});
       let x=margin;
       for (const [label,columnWidth] of columns) {
-        draw(label,x+6,y-10,9,bold);
+        draw(label,x+6,y-10,9,bold,kind==="directory"?white:ink);
         x+=columnWidth;
       }
       y-=21;
     }
-    const items = checkItemsInWorkbookOrder(data,check.id);
-    const rows = kind==="directory" ? items.map(item=>{
-      const batches=data.batches.filter(batch=>batch.check_item_id===item.id&&!batch.voided_at&&batch.kind!=="removed");
-      return { bag:item.location, colour:bagColour(item), values:[
-        item.attributes?.item_id||item.source_code,item.description,item.pack_description,
-        quantities(item,data.batches).final,batches.map(batch=>`${batch.quantity} x ${batch.no_expiry?"NED":expiryText(batch.expiry)}`).join("; ")||"—",
-      ]};
-    }) : replacedItemRows(data,check.id).map(([id,item,bag,kept,removed,needed,supplied,price,total])=>({
+    const rows = kind==="directory" ? directoryRows(data,check.id).map(row=>({...row,bag:`${row.group} · ${row.bag}`})) :
+      replacedItemRows(data,check.id).map(([id,item,bag,kept,removed,needed,supplied,price,total])=>({
       bag:String(bag),colour:bagColour({location:String(bag)}),
       values:[id,item,kept,removed,needed,supplied,euros(Number(price)),euros(Number(total))],
     }));

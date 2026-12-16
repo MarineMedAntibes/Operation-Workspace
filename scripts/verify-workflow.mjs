@@ -16,6 +16,14 @@ try{
  const replacedDownload=page.waitForEvent("download");
  await page.getByRole("button",{name:"Download replaced items PDF",exact:true}).click();
  await expect((await replacedDownload).suggestedFilename()).toMatch(/replaced\.pdf$/);
+ await page.getByRole("tab",{name:"Cost analysis",exact:true}).click();
+ await expect(page.getByRole("heading",{name:"Before you prepare the quote"})).toBeVisible();
+ await expect(page.getByRole("button",{name:"Prepare quote snapshot"})).toBeDisabled();
+ await expect(page.getByText("Choose explicitly whether the job proceeded.")).toBeHidden();
+ await page.getByText("Pricing and VAT notes",{exact:true}).click();
+ await expect(page.getByText("Choose explicitly whether the job proceeded.")).toBeVisible();
+ await page.getByRole("button",{name:"Open Arrival check",exact:true}).click();
+ await expect(page.getByRole("tab",{name:"Arrival check",exact:true})).toHaveAttribute("aria-selected","true");
  await page.getByRole("tab",{name:"Setup",exact:true}).click();
  const assessor=page.getByLabel("Assessor",{exact:true});
  const originalAssessor=await assessor.inputValue();

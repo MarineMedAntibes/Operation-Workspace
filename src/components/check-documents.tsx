@@ -17,8 +17,15 @@ async function downloadDocument(data:Workspace,checkId:string,format:"xlsx"|"pdf
  let blob:Blob;
  if (demo) {
   if (format!=="pdf" || sheet==="all") throw new Error("Sign in to download the original Excel workbook.");
-  const {buildCheckPdf}=await import("@/lib/check-pdf");
-  blob=new Blob([new Uint8Array(await buildCheckPdf(data,checkId,sheet))],{type:"application/pdf"});
+  const {buildCheckPdf,checkPrintAssets}=await import("@/lib/check-pdf");
+  const imageBytes=async(path:string)=>{
+   const response=await fetch(path);
+   if(!response.ok)throw new Error("Unable to load the PDF branding.");
+   return new Uint8Array(await response.arrayBuffer());
+  };
+  const [logo,qr]=await Promise.all([imageBytes(checkPrintAssets.logo),
+   sheet==="directory"?imageBytes(checkPrintAssets.qr):undefined]);
+  blob=new Blob([new Uint8Array(await buildCheckPdf(data,checkId,sheet,{logo,qr}))],{type:"application/pdf"});
  } else {
   const params=new URLSearchParams({check_id:checkId,format,sheet});
   const response=await fetch(`/api/check-documents?${params}`);

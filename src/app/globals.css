@@ -261,6 +261,34 @@ dialog .draft-controls { padding: 14px 25px 0; }
 .setup-equipment .finance-settings { margin-block: 1rem; }
 .setup-section + .panel-footer { justify-content: flex-end; }
 .check-setup-layout .workflow-panel > .panel-footer { justify-content: flex-end; }
+.cost-overview { grid-template-columns: repeat(auto-fit,minmax(min(100%,12rem),1fr)); }
+.cost-overview > div:last-child { background: #e6f1ec; }
+.quote-readiness {
+  margin: 0 24px 18px;
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: #f8faf8;
+}
+.quote-readiness > ul { list-style: none; padding: 0; margin: .6rem 0 0; }
+.quote-readiness > ul > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem 1rem;
+  padding: .7rem 0;
+  border-bottom: 1px solid var(--line);
+}
+.quote-readiness p { margin-top: .2rem; color: #53646a; font-size: .9rem; }
+.cost-notes { margin-top: .5rem; padding-inline-start: 1.25rem; color: var(--ink); }
+.cost-notes li + li { margin-top: .25rem; }
+.cost-details { border: 1px solid var(--line); border-radius: 8px; }
+.cost-details > summary { padding: .75rem 1rem; font-weight: 650; }
+.kit-directory-table { min-width: 1250px; }
+.kit-directory-table td { vertical-align: top; min-width: 7rem; }
+.kit-directory-table td:nth-child(4),
+.kit-directory-table td:nth-child(5) { min-width: 12rem; }
 @media (max-width: 700px) {
   .setup-section { margin-inline: 12px; }
   .setup-billing .check-tax-status { margin-inline: 14px; }

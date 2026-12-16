@@ -12,14 +12,81 @@ export function FinanceBreakdown({snapshot}:{snapshot:Record<string,unknown>}){
  const lines=Array.isArray(snapshot.lines)?snapshot.lines as Record<string,unknown>[]:[];
  return <><div className="table-wrap"><table><thead><tr><th>Description</th><th>Quantity</th><th>Net</th><th>VAT %</th><th>VAT</th><th>Total</th></tr></thead><tbody>{lines.map((line,n)=><tr key={n}><td><strong>{String(line.description??"")}</strong></td><td>{Number(line.quantity??1)}</td><td>{euros(Number(line.net??Number(line.quantity)*Number(line.unit_price)))}</td><td>{String(line.vat_percent??"—")}</td><td>{line.vat==null?"—":euros(Number(line.vat))}</td><td>{line.total==null?"—":euros(Number(line.total))}</td></tr>)}</tbody></table></div><div className="finance-totals"><span>Net <b>{euros(Number(snapshot.subtotal??0))}</b></span><span>VAT <b>{snapshot.vat==null?"Not recorded":euros(Number(snapshot.vat))}</b></span><span>Total <b>{snapshot.total==null?"Net only":euros(Number(snapshot.total))}</b></span></div></>;
 }
-export function CostAnalysis(props:CheckPanelProps&{edit:(item:CheckItem)=>void}){
- const {data,check,busy,command}=props,quote=calculateFinance(data,check,"quote"),invoice=calculateFinance(data,check,"invoice");
- const unresolved=data.check_items.filter(i=>i.check_id===check.id&&(i.assessment_state==="unreviewed"||i.attributes?.requirement_unknown||i.attributes?.price_missing)).length;
- const pricingReviewed=(check.attributes?.workflow as {finance?:{pricing_reviewed?:boolean}}|undefined)?.finance?.pricing_reviewed===true;
- return <section className="panel workflow-panel"><div className="section-heading"><div><h2>Cost analysis</h2><p>Quote: planned replacements. Invoice: completed replacement lines only. Source quantities and saved pack prices stay visible below.</p></div><button className="primary" disabled={busy||check.status!=="assessing"||quote.pricing_missing||!quote.tax_reviewed||!pricingReviewed||unresolved>0} onClick={()=>command("prepare_quote",{check_id:check.id})}>Prepare quote snapshot</button></div>{!pricingReviewed&&<p className="info">Confirm assessment rates and any new-build price in Setup before preparing the quote.</p>}
- {unresolved>0&&<p className="info">{unresolved} lines need assessment, quantity or price review before a quote can be prepared.</p>}{quote.warnings.map(w=><p className="info" key={w}>{w}</p>)}<div className="finance-summary"><div><span>Assessment fee after credits</span><strong>{euros(quote.assessment_fee)}</strong></div><div><span>Planned replacement value</span><strong>{euros(quote.items_subtotal)}</strong></div><div><span>Completed replacement value</span><strong>{euros(invoice.items_subtotal)}</strong></div><div><span>Proposal incl. VAT</span><strong>{euros(quote.total)}</strong></div></div>
- <FinanceBreakdown snapshot={{...quote}}/><div className="table-wrap"><table><thead><tr><th>Item / bag</th><th>Packs to add</th><th>Sell / pack</th><th>Planned</th><th>Invoice basis</th><th>Override</th></tr></thead><tbody>{checkItemsInWorkbookOrder(data,check.id).map(item=>{const q=quantities(item,data.batches);return <tr key={item.id}><td><strong>{item.description}</strong><small>{String(item.attributes?.item_id??item.source_code)} · {item.location}</small></td><td>{q.needed}</td><td>{euros(item.unit_price)}</td><td>{euros(q.needed*item.unit_price)}</td><td>{q.outstanding===0&&item.assessment_state!=="unreviewed"?euros(q.needed*item.unit_price):"Not complete"}</td><td>{check.status==="assessing"?<button className="secondary" onClick={()=>props.edit(item)}>Quantity / price</button>:"Revise quote first"}</td></tr>;})}</tbody></table></div>
- </section>;
+type CostAnalysisProps = CheckPanelProps & {
+  edit: (item: CheckItem) => void;
+  openTab: (tab: "Setup" | "Assessment" | "Quote") => void;
+};
+
+export function CostAnalysis({data, check, busy, command, edit, openTab}: CostAnalysisProps) {
+  const quote = calculateFinance(data,check,"quote");
+  const assessing = check.status === "assessing";
+  const items = checkItemsInWorkbookOrder(data,check.id);
+  const unresolved = items.filter(item => item.assessment_state === "unreviewed" ||
+    item.attributes?.requirement_unknown || item.attributes?.price_missing).length;
+  const pricingReviewed = (check.attributes?.workflow as {finance?: {pricing_reviewed?: boolean}} | undefined)?.finance?.pricing_reviewed === true;
+  const setupPending = quote.pricing_missing || !quote.tax_reviewed || !pricingReviewed;
+  const importPending = check.attributes?.review_required === true;
+  const ready = !setupPending && !unresolved && !importPending;
+  const activeQuote = data.quotes.find(row => row.check_id === check.id && !row.superseded_at);
+  const proposal = activeQuote?.financials?.total ?? activeQuote?.subtotal ?? quote.total;
+  const proposalLabel = activeQuote ? "Saved quote total" : "Estimated total incl. VAT";
+
+  return <section className="panel workflow-panel cost-analysis">
+    <div className="section-heading">
+      <div><h2>Cost analysis</h2><p>Review the estimate before preparing the quote.</p></div>
+      {assessing ? <button className="primary" disabled={busy || !ready}
+        onClick={() => void command("prepare_quote",{check_id:check.id})}>Prepare quote snapshot</button>
+        : activeQuote && <button className="secondary" onClick={() => openTab("Quote")}>View saved quote</button>}
+    </div>
+
+    <div className="finance-summary cost-overview">
+      <div><span>Assessment fee</span><strong>{euros(quote.assessment_fee)}</strong></div>
+      <div><span>Planned kit replacements</span><strong>{euros(quote.items_subtotal)}</strong></div>
+      <div><span>{proposalLabel}</span><strong>{euros(Number(proposal))}</strong>
+        {assessing && !ready && <small>Updates as you finish the checklist</small>}
+      </div>
+    </div>
+
+    {assessing && <section className="quote-readiness" aria-labelledby="quote-readiness-title">
+      <h3 id="quote-readiness-title">{ready ? "Ready to prepare the quote" : "Before you prepare the quote"}</h3>
+      {!ready && <ul>
+        {(!!unresolved || importPending) && <li>
+          <div><strong>Finish arrival review</strong><p>{unresolved ? `${unresolved} kit lines need review.` : "The imported check needs review."}</p></div>
+          <button className="secondary" onClick={() => openTab("Assessment")}>Open Arrival check</button>
+        </li>}
+        {setupPending && <li>
+          <div><strong>Confirm pricing and VAT</strong><p>Review the fee, your pricing choices, and tax treatment.</p></div>
+          <button className="secondary" onClick={() => openTab("Setup")}>Open Setup</button>
+        </li>}
+      </ul>}
+      {!!quote.warnings.length && <details>
+        <summary>Pricing and VAT notes</summary>
+        <ul className="cost-notes">{quote.warnings.map(warning => <li key={warning}>{warning}</li>)}</ul>
+      </details>}
+    </section>}
+
+    <details className="cost-details">
+      <summary>Quote cost breakdown</summary>
+      <FinanceBreakdown snapshot={activeQuote?.financials && Object.keys(activeQuote.financials).length
+        ? activeQuote.financials : activeQuote ? {subtotal:activeQuote.subtotal,lines:activeQuote.lines} : {...quote}} />
+    </details>
+    <details className="cost-details">
+      <summary>Kit item prices and quantities ({items.length})</summary>
+      <div className="table-wrap"><table>
+        <thead><tr><th>Item / bag</th><th>Packs to add</th><th>Sell / pack</th><th>Planned value</th><th>Invoice basis</th><th>Override</th></tr></thead>
+        <tbody>{items.map(item => {
+          const q = quantities(item,data.batches);
+          const packPrice = item.attributes?.oxygen_pricing_action === "new_set" ? 775 : item.unit_price;
+          return <tr key={item.id}>
+            <td><strong>{item.description}</strong><small>{String(item.attributes?.item_id ?? item.source_code)} · {item.location}</small></td>
+            <td>{q.needed}</td><td>{euros(packPrice)}</td><td>{euros(q.needed * packPrice)}</td>
+            <td>{q.outstanding === 0 && item.assessment_state !== "unreviewed" ? euros(q.needed * packPrice) : "Not complete"}</td>
+            <td>{assessing ? <button className="secondary" onClick={() => edit(item)}>Quantity / price</button> : "Revise quote first"}</td>
+          </tr>;
+        })}</tbody>
+      </table></div>
+    </details>
+  </section>;
 }
 export function QuotePanel({data,check,busy,command}:CheckPanelProps){
  const quotes=data.quotes.filter(q=>q.check_id===check.id),active=quotes.filter(q=>!q.superseded_at);
