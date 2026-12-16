@@ -32,7 +32,7 @@ export const schemas = {
   lock_template: z.object({ template_id: text, password: z.string().min(12).max(72) }),
   unlock_template: z.object({ template_id: text, password: z.string().min(12).max(72) }),
   create_template: z.object({ name: text, framework: z.enum(["MSN", "Malta", "ALL"]), category: text, version: text, source_template_id: text.optional() }),
-  save_template_item: z.object({ template_id: text, item_id: text.optional(), expected_revision: z.uuid().optional(), line_order: z.array(z.object({ id: text, revision: z.uuid().optional() })).min(1).max(10000).optional(), source_code: text, description: text, location: optional, pack_description: optional, baseline_packs: z.coerce.number().finite().min(0).max(1000000), scaling: z.enum(["fixed", "band"]), unit_price: z.coerce.number().finite().min(0).max(1000000), attributes: z.record(z.string(), z.unknown()).default({}), share_price: z.boolean().optional() }),
+  save_template_item: z.object({ template_id: text, item_id: text.optional(), expected_revision: z.uuid().optional(), line_order: z.array(z.object({ id: text, revision: z.uuid().optional() })).min(1).max(10000).optional(), source_code: text, description: text, location: optional, pack_description: optional, baseline_packs: z.coerce.number().finite().min(0).max(1000000), scaling: z.enum(["fixed", "band"]), unit_price: z.coerce.number().finite().min(0).max(1000000), attributes: z.record(z.string(), z.unknown()).default({}), share_price: z.boolean().optional(),price_scope:z.enum(["line","official"]).optional() }),
   delete_template: z.object({ template_id: text }),
   delete_template_item: z.object({ template_id: text, item_id: text, expected_revision: z.uuid().optional() }),
   publish_template: z.object({ template_id: text }),
@@ -270,7 +270,7 @@ export function applyDemoCommand(original: Workspace, input: unknown): Workspace
       if (action === "delete_template_item") data.template_items.splice(index, 1);
       else {
         if (data.template_items.some((i) => i.template_id === template.id && i.source_code === p.source_code && i.id !== p.item_id)) throw new Error("Line key already exists.");
-        const { share_price, item_id, expected_revision: _, line_order, ...values } = schemas.save_template_item.parse(payload);
+        const { share_price, price_scope, item_id, expected_revision: _, line_order, ...values } = schemas.save_template_item.parse(payload);
         const line = { ...values, id: item_id || id };
         const maximum = templateMaximumPacks(line.attributes);
         if (line.attributes.maximum_packs !== undefined && (maximum === undefined || maximum > 1000000 ||
@@ -281,7 +281,17 @@ export function applyDemoCommand(original: Workspace, input: unknown): Workspace
         const packKey = templatePriceKey(line.pack_description);
         line.unit_price = Number(line.unit_price.toFixed(4));
         const parent = data.template_sell_prices?.find(price => price.item_key === itemKey && price.pack_key === packKey);
-        if (share_price) {
+        const officialKey = reviewedCatalogueItemKey(line.attributes.linked_kit_item_id||line.attributes.item_id);
+        if (price_scope === "official") {
+          if (!officialKey || !packKey || line.attributes.price_missing === true) throw new Error("Enter a linked Item ID, pack breakdown and sell price.");
+          delete line.attributes.local_price_override;
+          const prices = data.template_sell_prices ??= [];
+          const shared = prices.find(price=>price.item_key===officialKey&&price.pack_key===packKey);
+          if (shared) Object.assign(shared,{unit_price:line.unit_price,official:true});
+          else prices.push({item_key:officialKey,pack_key:packKey,unit_price:line.unit_price,official:true});
+        } else if (price_scope === "line") {
+          if (line.attributes.price_missing !== true && (index<0 || data.template_items[index].unit_price!==line.unit_price)) line.attributes.local_price_override=true;
+        } else if (share_price) {
           if (!itemKey || !packKey || line.attributes.price_missing === true) throw new Error("Enter an Item ID, pack breakdown and sell price to share a price.");
           if (parent) parent.unit_price = line.unit_price;
           else (data.template_sell_prices ??= []).push({ item_key: itemKey, pack_key: packKey, unit_price: line.unit_price });
@@ -298,6 +308,15 @@ export function applyDemoCommand(original: Workspace, input: unknown): Workspace
         if (share_price) for (const other of data.template_items) {
           if (templatePriceKey(other.attributes.item_id) === itemKey && templatePriceKey(other.pack_description) === packKey &&
             isEditableTemplate(data, other.template_id)) applyParentPrice(other, line.unit_price);
+        }
+        if (price_scope === "official") for (const other of data.template_items) {
+          const target=data.kit_templates.find(row=>row.id===other.template_id);
+          if (!target?.edit_locked && isEditableTemplate(data,other.template_id) &&
+            other.attributes.local_price_override!==true && templatePriceKey(other.pack_description)===packKey &&
+            reviewedCatalogueItemKey(other.attributes.linked_kit_item_id||other.attributes.item_id)===officialKey) {
+            other.unit_price=line.unit_price;
+            other.attributes.price_missing=false;
+          }
         }
       }
     }
@@ -384,7 +403,14 @@ export function applyDemoCommand(original: Workspace, input: unknown): Workspace
       }
       data.check_items = data.check_items.filter(item => item.check_id !== existing.id);
     } else data.kit_checks.push(check);
-    for (const item of templateItems) data.check_items.push({ id: crypto.randomUUID(), check_id: check.id, template_item_id: item.id, source_code: item.source_code, description: item.description, location: item.location, pack_description: item.pack_description, required_packs: templateRequiredPacks(item,check.crew), unit_price: item.unit_price, assessment_state: "unreviewed", attributes: structuredClone(item.attributes), kill_line: false });
+    for (const item of templateItems) {
+      const official = item.attributes.local_price_override !== true && data.template_sell_prices?.find(price =>
+        price.official && price.item_key === reviewedCatalogueItemKey(item.attributes.linked_kit_item_id || item.attributes.item_id) &&
+        price.pack_key === templatePriceKey(item.pack_description));
+      const attributes = structuredClone(item.attributes);
+      if (official) attributes.price_missing = false;
+      data.check_items.push({ id: crypto.randomUUID(), check_id: check.id, template_item_id: item.id, source_code: item.source_code, description: item.description, location: item.location, pack_description: item.pack_description, required_packs: templateRequiredPacks(item,check.crew), unit_price: official ? official.unit_price : item.unit_price, assessment_state: "unreviewed", attributes, kill_line: false });
+    }
   } else if (action === "archive_kit_check" || action === "restore_kit_check" || action === "delete_kit_check") {
     const check = data.kit_checks.find(row => row.id === p.check_id);
     if (!check) throw new Error("Kit check not found.");

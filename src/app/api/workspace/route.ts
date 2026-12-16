@@ -69,15 +69,31 @@ export async function POST(request: Request) {
       ? command.payload.attributes : undefined;
     const profiledLine = typeof lineAttributes === "object" && lineAttributes !== null &&
       ["crew_packs", "primary_catalogue_product_id", "primary_supplier_id"].some(key => Object.hasOwn(lineAttributes, key));
-    const { error } = await timed("write", () => profiledLine
+    const priceScope = command.action === "save_template_item" && "price_scope" in command.payload ? command.payload.price_scope : undefined;
+    const writeLegacy = () => profiledLine
       ? db.rpc("save_profiled_template_item", { payload: command.payload })
       : reorderedLine
       ? db.rpc("save_reordered_template_item", { payload: command.payload })
       : cappedLine
       ? db.rpc("save_capped_template_item", { payload: command.payload })
-      : db.rpc(catalogueCommand ? "workspace_catalogue_command" : directoryCommand ? "workspace_directory_command" : "workspace_command", command));
+      : db.rpc(catalogueCommand ? "workspace_catalogue_command" : directoryCommand ? "workspace_directory_command" : "workspace_command", command);
+    let usedPriceScope = !!priceScope;
+    const { error } = await timed("write", async () => {
+      if (!priceScope) return writeLegacy();
+      const result = await db.rpc("save_catalogue_priced_template_item", { payload: command.payload });
+      const hasLinkedCode = typeof lineAttributes === "object" && lineAttributes !== null &&
+        Object.hasOwn(lineAttributes, "linked_kit_item_id");
+      if (result.error?.code === "PGRST202" && priceScope === "line" && !hasLinkedCode) {
+        usedPriceScope = false;
+        return writeLegacy();
+      }
+      return result;
+    });
     if (catalogueCommand && error?.code === "PGRST202") {
       return NextResponse.json({ error: "Apply the catalogue item codes migration in Supabase before saving links." }, { status: 503 });
+    }
+    if (usedPriceScope && error?.code === "PGRST202") {
+      return NextResponse.json({ error: "Apply the catalogue price scopes migration before using the new pricing controls." }, { status: 503 });
     }
     if (profiledLine && error?.code === "PGRST202") {
       return NextResponse.json({ error: "Apply the template supplier and crew migration in Supabase first." }, { status: 503 });
@@ -96,7 +112,7 @@ export async function POST(request: Request) {
       const { template_id, item_id, source_code, share_price } = command.payload as {
         template_id: string; item_id?: string; source_code: string; share_price?: boolean;
       };
-      if (!share_price && request.headers.get("X-Workspace-Partial") === "template_lines") {
+      if (!share_price && priceScope !== "official" && request.headers.get("X-Workspace-Partial") === "template_lines") {
         if (reorderedLine) {
           const items = await timed("refresh_template", async () => {
             const rows = [];

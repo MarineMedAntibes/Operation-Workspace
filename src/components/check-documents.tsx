@@ -4,18 +4,47 @@ import { useState } from "react";
 import type { CheckPanelProps } from "./check-setup";
 import { checkItemsInWorkbookOrder } from "@/lib/workbook-order";
 import { activeBatches, expiryText, lineSlots, parseExpiryMonth } from "@/lib/check-workflow";
-import { euros, quantities } from "@/lib/rules";
-import type { LegacyItem } from "@/lib/types";
+import { euros } from "@/lib/rules";
+import type { LegacyItem, Workspace } from "@/lib/types";
+import type { CheckPdfType } from "@/lib/check-pdf";
+import { replacedItemHeaders, replacedItemRows } from "@/lib/check-document-data";
 
 export function downloadCsv(filename:string,rows:unknown[][]){
  const text="\ufeff"+rows.map(row=>row.map(value=>{let s=String(value??"");if(/^[=+@\-]/.test(s))s="'"+s;return '"'+s.replaceAll('"','""')+'"';}).join(",")).join("\r\n");
  const url=URL.createObjectURL(new Blob([text],{type:"text/csv;charset=utf-8"})),a=document.createElement("a");a.href=url;a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
-export function ReplacedItems({data,check}:CheckPanelProps){
- const lines=checkItemsInWorkbookOrder(data,check.id).filter(i=>quantities(i,data.batches).needed>0||data.batches.some(b=>b.check_item_id===i.id&&!b.voided_at&&b.kind==="removed"));
- const rows=lines.map(i=>{const q=quantities(i,data.batches);return[String(i.attributes?.item_id??i.source_code),i.description,i.location,q.kept,data.batches.filter(b=>b.check_item_id===i.id&&!b.voided_at&&b.kind==="removed").reduce((n,b)=>n+Number(b.quantity),0),q.needed,q.supplied,i.unit_price,q.needed*i.unit_price];});
- const headers=["Item ID","Item","Bag","Kept","Removed","Replacement packs","Supplied","Price / pack","Planned value"];
- return <section className="panel workflow-panel"><div className="section-heading"><div><h2>Replaced items</h2><p>Removed stock and planned replacement quantities, using this check’s saved prices.</p></div><button className="secondary" onClick={()=>downloadCsv("replaced-items.csv",[headers,...rows])}>Download replaced-items list</button></div><div className="table-wrap"><table><thead><tr>{headers.map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{rows.map((row,n)=><tr key={n}>{row.map((v,k)=><td key={k}>{k>=7?euros(Number(v)):v}</td>)}</tr>)}</tbody></table></div></section>;
+async function downloadDocument(data:Workspace,checkId:string,format:"xlsx"|"pdf",sheet:CheckPdfType|"all",demo:boolean) {
+ let blob:Blob;
+ if (demo) {
+  if (format!=="pdf" || sheet==="all") throw new Error("Sign in to download the original Excel workbook.");
+  const {buildCheckPdf}=await import("@/lib/check-pdf");
+  blob=new Blob([new Uint8Array(await buildCheckPdf(data,checkId,sheet))],{type:"application/pdf"});
+ } else {
+  const params=new URLSearchParams({check_id:checkId,format,sheet});
+  const response=await fetch(`/api/check-documents?${params}`);
+  if(!response.ok){const result=await response.json();throw new Error(result.error??"Export failed");}
+  blob=await response.blob();
+ }
+ const check=data.kit_checks.find(row=>row.id===checkId);
+ const vessel=data.vessels.find(row=>row.id===check?.vessel_id)?.name??"kit";
+ const url=URL.createObjectURL(blob),link=document.createElement("a");
+ link.href=url;
+ link.download=`${vessel}-${sheet==="all"?"workbook":sheet}${sheet==="certificate"?"-draft":""}.${format}`;
+ link.click();
+ setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+export function CheckPdfButton({data,checkId,sheet,demo,label}:{data:Workspace;checkId:string;sheet:CheckPdfType;demo:boolean;label:string}){
+ const [loading,setLoading]=useState(false),[error,setError]=useState("");
+ return <div><button className="secondary" disabled={loading} onClick={async()=>{
+  setLoading(true);setError("");
+  try{await downloadDocument(data,checkId,"pdf",sheet,demo);}
+  catch(cause){setError(cause instanceof Error?cause.message:"Export failed.");}
+  finally{setLoading(false);}
+ }}>{loading?"Preparing PDF…":label}</button>{error&&<p className="error" role="alert">{error}</p>}</div>;
+}
+export function ReplacedItems({data,check,demo=false}:CheckPanelProps&{demo?:boolean}){
+ const rows=replacedItemRows(data,check.id),headers=replacedItemHeaders;
+ return <section className="panel workflow-panel"><div className="section-heading"><div><h2>Replaced items</h2><p>Removed stock and planned replacement quantities, using this check’s saved prices.</p></div><div className="template-actions"><CheckPdfButton data={data} checkId={check.id} sheet="replaced" demo={demo} label="Download replaced items PDF"/><button className="secondary" onClick={()=>downloadCsv("replaced-items.csv",[headers,...rows])}>Download CSV</button></div></div><div className="table-wrap"><table><thead><tr>{headers.map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{rows.map((row,n)=><tr key={n}>{row.map((v,k)=><td key={k}>{k>=7?euros(Number(v)):v}</td>)}</tr>)}</tbody></table></div></section>;
 }
 export function LegacyItems({data,check,busy,command}:CheckPanelProps){
  const [editing,setEditing]=useState<LegacyItem|null>(null),[message,setMessage]=useState(""),[saveCount,setSaveCount]=useState(0);
@@ -35,16 +64,11 @@ export function DocumentsPanel({data,check,demo=false}:CheckPanelProps&{demo?:bo
    .map(batch=>[item.attributes?.item_id||item.source_code,item.description,item.location,batch.kind,batch.quantity,batch.no_expiry?"NED":batch.expiry]));
   downloadCsv("kit-stock-expiries.csv",[["Item ID","Item","Bag","Stock status","Packs","Expiry"],...rows]);
  }
- async function download(format:"xlsx"|"pdf",sheet="all"){
+ async function downloadWorkbook(){
   setStatus("");setLoading(true);
-  try{
-   let bytes:Blob,name:string;
-   if(demo){if(format!=="xlsx")throw new Error("PDF rendering is available on the signed-in server. The fictional preview can download the Excel workbook.");throw new Error("Use a signed-in check to download the original Excel workbook.");}
-   const response=await fetch(`/api/check-documents?check_id=${encodeURIComponent(check.id)}&format=${format}&sheet=${encodeURIComponent(sheet)}`);
-   if(!response.ok){const result=await response.json();throw new Error(result.error??"Export failed");}
-   bytes=await response.blob();name=`${data.vessels.find(v=>v.id===check.vessel_id)?.name??"kit"}-${sheet}-draft.${format}`;
-   const url=URL.createObjectURL(bytes),a=document.createElement("a");a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
-  }catch(err){setStatus(err instanceof Error?err.message:"Unable to export");}finally{setLoading(false);}
+  try{await downloadDocument(data,check.id,"xlsx","all",demo);}
+  catch(err){setStatus(err instanceof Error?err.message:"Unable to export");}
+  finally{setLoading(false);}
  }
- return <section className="panel workflow-panel"><div className="section-heading"><div><h2>Original Excel-format documents</h2><p>The workbook preserves the original sheet styles, bag colours, company branding, directory and certificate layout.</p></div></div><p className="info">Certificates are exported as DRAFT / NOT ISSUED. Review and sign the certificate in your approved process. Downloading does not issue or sign a certificate.</p><div className="workflow-actions"><button className="primary" disabled={loading} onClick={()=>void download("xlsx")}>Download complete Excel workbook</button>{[["directory","Kit directory PDF"],["certificate","Draft certificate PDF"],["replaced","Replaced items PDF"]].map(([sheet,label])=><button key={sheet} className="secondary" disabled={loading} onClick={()=>void download("pdf",sheet)}>{label}</button>)}</div>{hasExtraExpiry&&<div className="workflow-actions"><p>The original workbook has two expiry columns per stage. This check has additional expiry groups.</p><button className="secondary" onClick={downloadStock}>Download all stock expiries (CSV)</button></div>}<p>PDF uses the original Excel sheets rendered by LibreOffice on the server. If a renderer is unavailable, download the workbook and export the required sheet to PDF in Excel.</p>{status&&<p className="error" role="alert">{status}</p>}<details><summary>What is included?</summary><p>Configuration, reconciliation, arrival, cost analysis, quote and invoice, pick and fill, directory, draft certificate, replaced items, forecast and the attached legacy-items sheet. An export stops with an explanation if a custom line cannot be mapped to the original layout; it will not silently omit it.</p></details></section>;
+ return <section className="panel workflow-panel"><div className="section-heading"><div><h2>Check documents</h2><p>Download print-ready PDFs or the original-format Excel workbook.</p></div></div><p className="info">Certificates are exported as DRAFT / NOT ISSUED. Review and sign the certificate in your approved process. Downloading does not issue or sign a certificate.</p><div className="workflow-actions"><button className="primary" disabled={loading} onClick={()=>void downloadWorkbook()}>Download complete Excel workbook</button>{([["directory","Kit directory PDF"],["certificate","Draft certificate PDF"],["replaced","Replaced items PDF"]] as const).map(([sheet,label])=><CheckPdfButton key={sheet} data={data} checkId={check.id} sheet={sheet} demo={demo} label={label}/>)}</div>{hasExtraExpiry&&<div className="workflow-actions"><p>The original workbook has two expiry columns per stage. This check has additional expiry groups.</p><button className="secondary" onClick={downloadStock}>Download all stock expiries (CSV)</button></div>}{status&&<p className="error" role="alert">{status}</p>}<details><summary>What is included?</summary><p>Configuration, reconciliation, arrival, cost analysis, quote and invoice, pick and fill, directory, draft certificate, replaced items, forecast and the attached legacy-items sheet. An export stops with an explanation if a custom line cannot be mapped to the original layout; it will not silently omit it.</p></details></section>;
 }

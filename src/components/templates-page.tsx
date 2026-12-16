@@ -5,7 +5,7 @@ import { ChevronDown, ChevronRight } from "lucide-react";
 import type { Template, TemplateItem, Workspace } from "@/lib/types";
 import type { Action } from "@/lib/commands";
 import { matchesKitLine, requiredPacks } from "@/lib/rules";
-import { editableCrewBands, isTemplateLineReviewed, templateCrewQuantity, templateLineIssues, templateMaximumPacks, templatePriceKey, templateRequiredPacks } from "@/lib/template-review";
+import { editableCrewBands, isTemplateLineReviewed, reviewedCatalogueItemKey, templateCrewQuantity, templateLineIssues, templateMaximumPacks, templatePriceKey, templateRequiredPacks } from "@/lib/template-review";
 import { catalogueCodeKey, catalogueItemId } from "@/lib/catalogue";
 import { bagColour } from "@/lib/bag-colour";
 import DraftForm from "./draft-form";
@@ -42,7 +42,7 @@ export default function TemplatesPage({ data, demo, busy: commandBusy, dirty, on
   const editHeading = useRef<HTMLHeadingElement>(null);
   const editDialog = useRef<HTMLDialogElement>(null);
   const [supplierChoice,setSupplierChoice] = useState<string>();
-  const [preview, setPreview] = useState<{ line: TemplateItem | "new"; quantity: string; scaling: TemplateItem["scaling"]; itemId: string; pack: string; maximum: string; colourMode: string; customColour: string; location: string }>();
+  const [preview, setPreview] = useState<{ line: TemplateItem | "new"; quantity: string; scaling: TemplateItem["scaling"]; itemId: string; linkedItemId: string; pack: string; maximum: string; colourMode: string; customColour: string; location: string }>();
   const [pendingDraft, setPendingDraft] = useState<{ framework: string; category: string; version: string } | null>(null);
   useEffect(() => {
     setPreview(undefined);
@@ -137,9 +137,12 @@ export default function TemplatesPage({ data, demo, busy: commandBusy, dirty, on
   const importedSupplierNames = new Set(importedSupplierNotes.map(note => catalogueCodeKey(note.replace(/\s+20\d{2}$/,""))));
   const itemKey = templatePriceKey(preview?.line === editing ? preview?.itemId : editedLine?.attributes.item_id);
   const packKey = templatePriceKey(preview?.line === editing ? preview?.pack : editedLine?.pack_description);
-  const sharedPrice = data.template_sell_prices?.find(price => price.item_key === itemKey && price.pack_key === packKey);
+  const linkedKitKey = reviewedCatalogueItemKey(preview?.line === editing ? preview?.linkedItemId || preview?.itemId : editedLine?.attributes.linked_kit_item_id || editedLine?.attributes.item_id);
+  const sharedPrice = data.template_sell_prices?.find(price => price.item_key === linkedKitKey && price.pack_key === packKey) ??
+    data.template_sell_prices?.find(price => price.item_key === itemKey && price.pack_key === packKey);
   const matchingDraftLines = itemKey && packKey ? data.template_items.filter(line =>
-    line.id !== editedLine?.id && templatePriceKey(line.attributes.item_id) === itemKey && templatePriceKey(line.pack_description) === packKey &&
+    line.id !== editedLine?.id && reviewedCatalogueItemKey(line.attributes.linked_kit_item_id||line.attributes.item_id)===linkedKitKey && templatePriceKey(line.pack_description) === packKey &&
+    line.attributes.local_price_override!==true &&
     data.kit_templates.some(t => t.id === line.template_id && !t.published && !t.ever_published) &&
     !data.kit_checks.some(check => check.template_id === line.template_id)).length : 0;
   const health = [
@@ -193,6 +196,9 @@ export default function TemplatesPage({ data, demo, busy: commandBusy, dirty, on
     if (!template || !editing) return;
     const original = editing === "new" ? undefined : editing;
     const attrs = { ...original?.attributes };
+    const linkedId = String(form.get("linked_kit_item_id")??"").trim();
+    if (linkedId) attrs.linked_kit_item_id = linkedId;
+    else delete attrs.linked_kit_item_id;
     if (!original) attrs.sort_order = lines.length ? Math.max(...lines.map((line, index) => (workbookPosition(line.attributes) ?? index + 3) - 3)) + 1 : 0;
     const price = String(form.get("unit_price") ?? "").trim();
     const quantity = String(form.get("baseline_packs") ?? "").trim();
@@ -264,7 +270,7 @@ export default function TemplatesPage({ data, demo, busy: commandBusy, dirty, on
       reordered.splice(position, 0, original);
     }
     const payload = { ...(reordered ? { line_order: reordered.map(line => ({ id: line.id, revision: line.edit_revision })) } : {}),
-      share_price: form.has("share_price"), template_id: template.id, ...(original ? { item_id: original.id, expected_revision: original.edit_revision } : {}), source_code: String(form.get("source_code")), description: String(form.get("description")), location, pack_description: String(form.get("pack_description")), baseline_packs: Number(quantity), scaling, unit_price: Number(price), attributes: attrs };
+      price_scope: form.get("price_scope")==="official" ? "official" : "line", template_id: template.id, ...(original ? { item_id: original.id, expected_revision: original.edit_revision } : {}), source_code: String(form.get("source_code")), description: String(form.get("description")), location, pack_description: String(form.get("pack_description")), baseline_packs: Number(quantity), scaling, unit_price: Number(price), attributes: attrs };
     if (await command("save_template_item", payload)) {
       const reviewOrder = reordered ?? lines;
       const reviewIndex = reordered ? position : index;
@@ -337,7 +343,7 @@ export default function TemplatesPage({ data, demo, busy: commandBusy, dirty, on
           const form = new FormData(element);
           setSupplierChoice(String(form.get("primary_supplier_id") ?? ""));
           const maximum = element.elements.namedItem("maximum_packs") as HTMLInputElement | null;
-          setPreview({ line: editing, quantity: String(form.get("baseline_packs") ?? ""), scaling: form.get("scaling") === "band" ? "band" : "fixed", itemId: String(form.get("item_id") ?? ""), pack: String(form.get("pack_description") ?? ""), maximum: maximum?.value ?? "",
+          setPreview({ line: editing, quantity: String(form.get("baseline_packs") ?? ""), scaling: form.get("scaling") === "band" ? "band" : "fixed", itemId: String(form.get("item_id") ?? ""), linkedItemId: String(form.get("linked_kit_item_id") ?? ""), pack: String(form.get("pack_description") ?? ""), maximum: maximum?.value ?? "",
             colourMode: String(form.get("bag_colour_mode") ?? ""), customColour: String(form.get("bag_colour_custom") ?? ""), location: String(form.get("location") ?? "").trim() });
         }} onSubmit={(e) => { e.preventDefault(); void save(new FormData(e.currentTarget), (e.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "next"); }}>
           <fieldset className="template-edit-section"><legend>Line information</legend>
@@ -366,9 +372,17 @@ export default function TemplatesPage({ data, demo, busy: commandBusy, dirty, on
           </fieldset><fieldset className="template-edit-section"><legend>Pricing and primary supplier</legend>
           {field("unit_price", "MMA sell price per pack (€) — enter a reviewed price", editing === "new" ? "" : editing.attributes.price_missing ? "" : editing.unit_price, "number")}
           {sharedPricingReady && <div>
-            <label className="checkbox-label"><input type="checkbox" name="share_price" disabled={!itemKey || !packKey} />Update shared price</label>
-            <small>{sharedPrice ? `Current shared price ${packPrice.format(sharedPrice.unit_price)} per pack. ` : ""}Applies to the same Item ID and pack breakdown in editable drafts. {matchingDraftLines ? `${matchingDraftLines} other draft lines match.` : ""}</small>
+            <label>Apply price to<select name="price_scope" defaultValue="line">
+              <option value="line">This line only</option>
+              <option value="official" disabled={!linkedKitKey||!packKey}>Official price for linked kit lines</option>
+            </select></label>
+            <small>{sharedPrice ? `Official price ${packPrice.format(sharedPrice.unit_price)} per pack. ` : ""}{matchingDraftLines} other eligible draft lines share this item and pack.</small>
           </div>}
+          <label>Link to another kit Item ID<input name="linked_kit_item_id" list="template-related-item-ids" defaultValue={String(editedLine?.attributes.linked_kit_item_id??"")} /></label>
+          <datalist id="template-related-item-ids">{[...new Set(data.template_items.map(line=>String(line.attributes.item_id??"")).filter(Boolean))].map(code=>
+            <option key={code} value={code}/>)}</datalist>
+          {linkedKitKey&&<small>Linked kit codes: {[...new Set(data.template_items.filter(line=>
+            reviewedCatalogueItemKey(line.attributes.linked_kit_item_id||line.attributes.item_id)===linkedKitKey).map(line=>String(line.attributes.item_id??"")).filter(Boolean))].join(", ")||"No other codes linked"}</small>}
           <label>Primary supplier<select name="primary_supplier_id" aria-label="Primary supplier" defaultValue={savedSupplierId} onChange={event => {
             const product = event.currentTarget.form?.elements.namedItem("primary_catalogue_product_id") as HTMLSelectElement | null;
             if (product) product.value = "";

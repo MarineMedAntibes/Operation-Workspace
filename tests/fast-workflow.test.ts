@@ -122,6 +122,21 @@ test("three-slot saves are atomic, preserve correction history and reject stale 
   const merged=await db.query("select description, attributes->>'price_quantity_reviewed' as reviewed from public.template_items where id=$1",[inherited]);
   assert.deepEqual(merged.rows,[{description:"Reviewed description",reviewed:"true"}]);
   assert.deepEqual((await db.query("select description from public.template_items where id=$1",[preserved])).rows,[{description:"Keep my edit"}]);
+  const setPrice=async(item:string,templateId:string,code:string,scope:string,price:number)=>{
+   const row=(await db.query<{edit_revision:string;description:string;attributes:object}>("select edit_revision,description,attributes from public.template_items where id=$1",[item])).rows[0];
+   return db.query("select public.save_catalogue_priced_template_item($1::jsonb)",[JSON.stringify({
+    item_id:item,template_id:templateId,expected_revision:row.edit_revision,source_code:code,description:row.description,
+    location:"",pack_description:"Box",scaling:"fixed",baseline_packs:1,unit_price:price,attributes:row.attributes,price_scope:scope,
+   })]);
+  };
+  await setPrice(preserved,targetTemplate,"P","line",9);
+  await db.exec("reset role");
+  await db.query("update public.template_items set baseline_packs=2 where id=$1",[inherited]);
+  await db.exec("set role authenticated");
+  await setPrice(sourceLine,sourceTemplate,"S","official",7);
+  const prices=await db.query<{source_code:string;unit_price:string;baseline_packs:string}>(
+   "select source_code,unit_price,baseline_packs from public.template_items where template_id=$1 order by source_code",[targetTemplate]);
+  assert.deepEqual(prices.rows.map(row=>[row.source_code,Number(row.unit_price),Number(row.baseline_packs)]),[["D",7,2],["P",9,1]]);
   await db.exec("reset role; set role anon");
   assert.equal((await db.query("select name from storage.objects")).rows.length,0);
 

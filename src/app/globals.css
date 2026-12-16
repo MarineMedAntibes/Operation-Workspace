@@ -237,6 +237,34 @@ dialog .draft-controls { padding: 14px 25px 0; }
 .template-bag-colour input[type="color"] { width: 4rem; height: 2.5rem; padding: .2rem; }
 .template-line-source { grid-column: 1 / -1; }
 .template-line-source p { margin-top: .35rem; }
+.setup-section {
+  --section-accent: #3d6782;
+  --section-tint: #eef5f9;
+  margin: 0 24px 18px;
+  border: 1px solid var(--line);
+  border-inline-start: 4px solid var(--section-accent);
+  border-radius: 9px;
+  overflow: hidden;
+}
+.setup-section > h3 {
+  padding: .8rem 1.15rem;
+  background: var(--section-tint);
+  color: var(--section-accent);
+  font-size: 1.05rem;
+}
+.setup-equipment { --section-accent: #326756; --section-tint: #eaf4ee; }
+.setup-billing { --section-accent: #77551f; --section-tint: #faf3e3; }
+.setup-costs { --section-accent: #594d82; --section-tint: #f2eef8; }
+.setup-billing .check-tax-status { margin-top: .85rem; }
+.setup-costs > .info { margin: 1rem 24px; }
+.setup-costs .finance-settings,
+.setup-equipment .finance-settings { margin-block: 1rem; }
+.setup-section + .panel-footer { justify-content: flex-end; }
+.check-setup-layout .workflow-panel > .panel-footer { justify-content: flex-end; }
+@media (max-width: 700px) {
+  .setup-section { margin-inline: 12px; }
+  .setup-billing .check-tax-status { margin-inline: 14px; }
+}
 .template-editor-heading {
   top: 0;
   padding: 1rem 1.5rem;

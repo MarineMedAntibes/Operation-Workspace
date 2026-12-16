@@ -8,6 +8,14 @@ try{
  await page.goto(process.env.QA_URL??"http://127.0.0.1:3011",{waitUntil:"networkidle"});
  await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:/Kit checks/}).click();
  await page.getByRole("button",{name:"Northern Light",exact:true}).click();
+ await page.getByRole("tab",{name:"Documents",exact:true}).click();
+ const certificateDownload=page.waitForEvent("download");
+ await page.getByRole("button",{name:"Draft certificate PDF",exact:true}).click();
+ await expect((await certificateDownload).suggestedFilename()).toMatch(/certificate-draft\.pdf$/);
+ await page.getByRole("tab",{name:"Replaced items",exact:true}).click();
+ const replacedDownload=page.waitForEvent("download");
+ await page.getByRole("button",{name:"Download replaced items PDF",exact:true}).click();
+ await expect((await replacedDownload).suggestedFilename()).toMatch(/replaced\.pdf$/);
  await page.getByRole("tab",{name:"Setup",exact:true}).click();
  const assessor=page.getByLabel("Assessor",{exact:true});
  const originalAssessor=await assessor.inputValue();
