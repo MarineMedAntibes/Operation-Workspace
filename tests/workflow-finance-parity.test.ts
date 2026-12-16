@@ -1,4 +1,4 @@
-import { installStorageFixture } from "./storage-fixture";
+﻿import { installStorageFixture } from "./storage-fixture";
 import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 import test from "node:test";
@@ -125,5 +125,31 @@ test("staff workflow gates finance snapshots, fixes approved pricing and creates
     const invoice=(await f.db.query<{financials:FinanceResult}>("select financials from public.invoices where check_id=$1",[f.checkId])).rows[0];
     for(const key of totals) assert.equal(Number(invoice.financials[key]),expected[key]);
     await assert.rejects(()=>f.db.query("update public.invoices set status='paid' where check_id=$1",[f.checkId]),/permission denied/);
+  }finally{await f.db.close();}
+});
+
+test("oxygen tests are per cylinder and a new set is charged once",async()=>{
+  const f=await fixture();
+  try {
+    await f.db.query("update public.check_items set description='Complete oxygen set',unit_price=775 where id=$1",[f.one]);
+    assert.equal((await f.compare("quote")).js.pricing_missing,true);
+    const cases=[
+      {action:"keep_or_test",cylinder_1:"test_40_month",cylinder_2:"none",charges:[355]},
+      {action:"keep_or_test",cylinder_1:"hydro_test",cylinder_2:"none",charges:[395]},
+      {action:"keep_or_test",cylinder_1:"hydro_test",cylinder_2:"hydro_test",charges:[395,395]},
+      {action:"new_set",cylinder_1:"hydro_test",cylinder_2:"hydro_test",charges:[775]},
+      {action:"keep_or_test",cylinder_1:"none",cylinder_2:"none",charges:[]},
+    ];
+    for(const {charges,...selection} of cases){
+      await f.db.query("update public.kit_checks set attributes=jsonb_set(attributes,'{workflow,oxygen_pricing}',$1::jsonb) where id=$2",
+        [JSON.stringify({item_id:f.one,...selection}),f.checkId]);
+      for(const phase of ["quote","invoice"] as const){
+        const {js,sql}=await f.compare(phase);
+        assert.equal(js.pricing_missing,false);
+        assert.deepEqual(js.lines.filter(line=>line.key.startsWith("oxygen-")).map(line=>line.net),charges);
+        assert.deepEqual(sql.lines.filter(line=>line.key.startsWith("oxygen-")).map(line=>line.net),charges);
+        assert.equal(js.items_subtotal,40);
+      }
+    }
   }finally{await f.db.close();}
 });

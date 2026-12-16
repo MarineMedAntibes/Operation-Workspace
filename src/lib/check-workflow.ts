@@ -33,7 +33,14 @@ export const financeSchema = z.object({
 });
 export const workflowSchema = z.object({
   assessor: z.string().trim().max(200).default(""), certificate_number: z.string().trim().max(100).default(""),
-  critical_equipment: z.array(z.object({ name: z.string().max(100), present: z.enum(["Yes", "No", "Unknown"]), model: text.default(""), expiry: z.union([z.iso.date(),z.literal("")]).default(""), hydrotest: z.union([z.iso.date(),z.literal("")]).default(""), notes: text.default("") })).max(3).default([]),
+  oxygen_bag_type: text.default(""),
+  oxygen_pricing: z.object({
+    item_id: z.string().max(500).default(""),
+    action: z.enum(["", "new_set", "keep_or_test"]).default(""),
+    cylinder_1: z.enum(["none", "test_40_month", "hydro_test"]).default("none"),
+    cylinder_2: z.enum(["none", "test_40_month", "hydro_test"]).default("none"),
+  }).optional(),
+  critical_equipment: z.array(z.object({ name: z.string().max(100), present: z.enum(["Yes", "No", "Unknown"]), model: text.default(""), volume: text.default(""), expiry: z.union([z.iso.date(),z.literal("")]).default(""), hydrotest: z.union([z.iso.date(),z.literal("")]).default(""), notes: text.default("") })).max(3).default([]),
   telemedical_customer: z.enum(["Yes", "No", "Unknown"]).default("Unknown"), document_booklet: z.enum(["Yes", "No", "Not interested", "Unknown"]).default("Unknown"),
   client_type: z.enum(["B2B", "B2C", "Unknown"]).default("Unknown"), tva_status: z.enum(["COMMERCIAL", "PRIVATE", "Unknown"]).default("Unknown"),
   delivery_location: text.default(""), billing_name: text.default(""), billing_address: text.default(""), vat_number: text.default(""),

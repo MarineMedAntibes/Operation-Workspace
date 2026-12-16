@@ -1,10 +1,11 @@
 import { z } from "zod";
 import type { Workspace, Batch } from "./types";
 import { addMonths, keepExisting, quantities, validSupplyExpiry } from "./rules";
+import { isOxygenSetLine } from "./oxygen-pricing";
 import { workflowSchemas, applySlotCommand } from "./check-workflow";
 import { catalogueCodeKey, catalogueItemId, demoCatalogueItemId } from "./catalogue";
 import { calculateFinance } from "./finance";
-import { isTemplateLineReviewed, templateLineIssues, templateMaximumPacks, templatePriceKey, templateRequiredPacks } from "./template-review";
+import { isTemplateLineReviewed, reviewedCatalogueItemKey, templateLineIssues, templateMaximumPacks, templatePriceKey, templateRequiredPacks } from "./template-review";
 
 const text = z.string().trim().min(1).max(500);
 const optional = z.string().trim().max(4000).default("");
@@ -37,6 +38,7 @@ export const schemas = {
   publish_template: z.object({ template_id: text }),
   publish_unreviewed_template: z.object({ template_id: text, confirm_unreviewed: z.literal(true) }),
   review_template_lines: templateLineSelection,
+  share_reviewed_template_item: z.object({ item_id: text, expected_revision: z.uuid().optional() }),
   delete_template_lines: templateLineSelection,
   retire_template: z.object({ template_id: text }),
   set_kill_line: z.object({ item_id: text, kill_line: z.boolean() }),
@@ -125,8 +127,17 @@ export function applyDemoCommand(original: Workspace, input: unknown): Workspace
     } else if (action==='save_line_slots') applySlotCommand(data,check,item!,workflowSchemas.save_line_slots.parse(p));
     else if (action==='save_check_setup') {
       const setup=workflowSchemas.save_check_setup.parse(p).workflow;
-      const old=check.attributes?.workflow as {finance?:unknown}|undefined;
-      if(check.status!=='assessing' && JSON.stringify(old?.finance??{})!==JSON.stringify(setup.finance)) throw new Error('Revise the quote before changing approved pricing.');
+      const old=check.attributes?.workflow as {finance?:unknown;oxygen_pricing?:unknown}|undefined;
+      if(check.status!=='assessing' && (JSON.stringify(old?.finance??{})!==JSON.stringify(setup.finance) ||
+        JSON.stringify(old?.oxygen_pricing) !== JSON.stringify(setup.oxygen_pricing))) throw new Error('Revise the quote before changing approved pricing.');
+      const oxygen=setup.oxygen_pricing;
+      if(oxygen?.action&&!data.check_items.some(item=>item.check_id===check.id&&item.id===oxygen.item_id&&isOxygenSetLine(item))) {
+        throw new Error("Choose an oxygen set line on this check.");
+      }
+      if(check.status==="assessing")for(const line of data.check_items.filter(item=>item.check_id===check.id)){
+        if(oxygen?.action&&line.id===oxygen.item_id) line.attributes={...line.attributes,oxygen_pricing_action:oxygen.action};
+        else if(line.attributes) delete line.attributes.oxygen_pricing_action;
+      }
       check.attributes={...check.attributes,workflow:setup};
     } else if(action==='revise_quote') {
       if(check.status==='complete'||data.invoices?.some(i=>i.check_id===check.id)) throw new Error('Completed or invoiced checks require a separate correction.');
@@ -187,6 +198,37 @@ export function applyDemoCommand(original: Workspace, input: unknown): Workspace
         parent.pack_key === templatePriceKey(copy.pack_description));
       if (price) applyParentPrice(copy, price.unit_price);
       data.template_items.push({ ...copy, id: crypto.randomUUID(), template_id: id });
+    }
+  } else if (action === "share_reviewed_template_item") {
+    const source = data.template_items.find(item => item.id === p.item_id);
+    if (!source || source.edit_revision !== p.expected_revision || !isTemplateLineReviewed(source)) {
+      throw new Error("Refresh Templates and review the source line before sharing it.");
+    }
+    const item_key = reviewedCatalogueItemKey(source.attributes.item_id);
+    const pack_key = templatePriceKey(source.pack_description);
+    if (!item_key || !pack_key) throw new Error("Item ID and pack breakdown are required.");
+    const prices = data.template_sell_prices ??= [];
+    const existing = prices.find(price => price.item_key === item_key && price.pack_key === pack_key);
+    if (existing && (existing.unit_price !== source.unit_price || (existing.reviewed_description && existing.reviewed_description !== source.description))) {
+      throw new Error("The master catalogue has a different reviewed price or description.");
+    }
+    const master = { item_key, pack_key, unit_price: source.unit_price, reviewed_description: source.description };
+    if (existing) Object.assign(existing, master);
+    else prices.push(master);
+    for (const line of data.template_items) {
+      const template = data.kit_templates.find(row => row.id === line.template_id);
+      if (line.id === source.id || !template || template.edit_locked || !isEditableTemplate(data, line.template_id) ||
+        line.attributes.price_quantity_reviewed === true || line.attributes.reviewed_catalogue_source ||
+        reviewedCatalogueItemKey(line.attributes.item_id) !== item_key || templatePriceKey(line.pack_description) !== pack_key) continue;
+      if (prices.some(price => price.item_key === templatePriceKey(line.attributes.item_id) && price.pack_key === pack_key && price.unit_price !== source.unit_price)) continue;
+      line.description = source.description;
+      line.unit_price = source.unit_price;
+      line.attributes = { ...line.attributes, price_missing: false, reviewed_catalogue_source: source.id,
+        price_quantity_reviewed: !line.attributes.requirement_unknown &&
+          line.baseline_packs === source.baseline_packs && line.scaling === source.scaling &&
+          templateMaximumPacks(line.attributes) === templateMaximumPacks(source.attributes) &&
+          [10,20,30,40,50,60].every(crew => templateRequiredPacks(line,crew) === templateRequiredPacks(source,crew)) };
+      line.edit_revision = crypto.randomUUID();
     }
   } else if (action === "review_template_lines" || action === "delete_template_lines") {
     const { template_id, lines } = templateLineSelection.parse(payload);
@@ -334,7 +376,8 @@ export function applyDemoCommand(original: Workspace, input: unknown): Workspace
     if (existing) {
       if (existing.template_id === template.id) return data;
       existing.template_id = template.id;
-      const workflow = existing.attributes?.workflow as { finance?: Record<string, unknown> } | undefined;
+      const workflow = existing.attributes?.workflow as { finance?: Record<string, unknown>; oxygen_pricing?: unknown } | undefined;
+      if (workflow) delete workflow.oxygen_pricing;
       if (workflow?.finance) {
         for (const key of ["standard_fee","assessment_fee_override","loyalty_discount_percent","proceeds_credit_percent","new_build_kit_price"]) delete workflow.finance[key];
         workflow.finance.pricing_reviewed = false;

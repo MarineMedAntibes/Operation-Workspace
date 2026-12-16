@@ -240,6 +240,8 @@ export default function TemplatesPage({ data, demo, busy: commandBusy, dirty, on
     }
     for (const key of ["item_id", "dose_route", "uses", "side_effects", "statutory_section", "notes"]) attrs[key] = String(form.get(key) ?? "");
     for (const key of ["ned", "refrigerated", "masters_safe", "flammable"]) attrs[key] = form.has(key);
+    if (form.has("oxygen_set")) attrs.oxygen_set = true;
+    else delete attrs.oxygen_set;
     const location = String(form.get("location") ?? "").trim();
     if (original && location !== original.location && !attrs.workbook_layout_key) {
       attrs.workbook_layout_key = String(original.attributes.line_key ||
@@ -388,6 +390,7 @@ export default function TemplatesPage({ data, demo, busy: commandBusy, dirty, on
           </fieldset><fieldset className="template-edit-section"><legend>Line tags and notes</legend>
           {["dose_route", "uses", "side_effects", "statutory_section", "notes"].map((key) => field(key, key.replaceAll("_", " "), editing === "new" ? "" : editing.attributes[key]))}
           {["ned", "refrigerated", "masters_safe", "flammable"].map((key) => <label className="checkbox-label" key={key}><input type="checkbox" name={key} defaultChecked={editing !== "new" && editing.attributes[key] === true} />{key === "ned" ? "No expiry date (NED)" : key.replaceAll("_", " ")}</label>)}
+          <label className="checkbox-label"><input type="checkbox" name="oxygen_set" defaultChecked={editedLine?.attributes.oxygen_set === true} />Complete oxygen set</label>
           </fieldset><fieldset className="template-edit-section"><legend>Crew quantities</legend>
           {field("baseline_packs", "Baseline packs at 10 crew", baseline, "number")}
           <label>Scaling<select name="scaling" defaultValue={editing === "new" ? "fixed" : editing.scaling}><option value="fixed">Fixed — any crew band</option><option value="band">Scales — crew band / 10</option></select></label>
@@ -406,7 +409,7 @@ export default function TemplatesPage({ data, demo, busy: commandBusy, dirty, on
             {typeof editedLine.attributes.source_filename === "string" && <p>{editedLine.attributes.source_filename}</p>}
             <p>Arrival workbook row {String(editedLine.attributes.source_arrival_row)}</p>
           </details>}
-          <label className="checkbox-label"><input type="checkbox" name="price_quantity_reviewed" />I verified the sell price per pack, pack breakdown and crew quantities for this line.</label>
+          <label className="checkbox-label"><input type="checkbox" name="price_quantity_reviewed" defaultChecked={!!editedLine && isTemplateLineReviewed(editedLine)} />I verified the sell price per pack, pack breakdown and crew quantities for this line.</label>
           {(editError || (saveFailed && serverError)) && <div role="alert" className="error">{editError || serverError}</div>}
           <div className="template-actions template-editor-footer"><button className="primary" disabled={busy}>Save line</button><button className="secondary" value="next" disabled={busy}>Save and review next</button><button className="secondary" type="button" onClick={() => openLine(null)}>Cancel</button></div>
         </DraftForm></dialog>}
@@ -466,6 +469,11 @@ export default function TemplatesPage({ data, demo, busy: commandBusy, dirty, on
                     {editableCrewBands.map(band => <small key={band}>{band} crew · {packs(band)} packs</small>)}
                   </details> : <div className="row-actions">
                     <button className="secondary compact" disabled={busy} onClick={() => openLine(i)}>Edit</button>
+                    {isTemplateLineReviewed(i)&&!!i.attributes.item_id&&!!i.pack_description&&<button className="text-button" disabled={busy||dirty} onClick={()=>{
+                      if(window.confirm(`Share the reviewed description and price for ${i.description} with the master catalogue and matching untouched draft lines?`)){
+                        void command("share_reviewed_template_item",{item_id:i.id,expected_revision:i.edit_revision});
+                      }
+                    }}>Share reviewed item</button>}
                     <button className="text-button" disabled={busy} onClick={() => {
                       if (canLeave() && window.confirm(`Delete ${i.description} from this draft?`)) {
                         setEditing(null);

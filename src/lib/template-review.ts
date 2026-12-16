@@ -24,6 +24,10 @@ export function templatePriceKey(value: unknown) {
   return typeof value === "string" ? value.trim().replace(/\s+/g, " ").toLowerCase() : "";
 }
 
+export function reviewedCatalogueItemKey(value: unknown) {
+  return templatePriceKey(value).replace(/ \(cat [^)]+\)/, "");
+}
+
 export function templateLineIssues(line: TemplateItem) {
   const issues: string[] = [];
   if (line.attributes.price_missing === true) issues.push("Missing sell price");

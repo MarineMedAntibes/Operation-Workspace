@@ -95,6 +95,15 @@ export default function CataloguePage({ data, demo, busy, search, setSearch, edi
     .sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true }));
 
   return <section className="panel catalogue-panel">
+    {!!data.template_sell_prices?.some(item=>item.reviewed_description)&&<details className="workflow-actions">
+      <summary>Reviewed master catalogue</summary>
+      <div className="table-wrap"><table>
+        <thead><tr><th>Item ID</th><th>Reviewed description</th><th>Pack</th><th>Sell price per pack</th></tr></thead>
+        <tbody>{data.template_sell_prices.filter(item=>item.reviewed_description).map(item=>
+          <tr key={JSON.stringify([item.item_key,item.pack_key])}><td>{item.item_key}</td><td>{item.reviewed_description}</td><td>{item.pack_key}</td><td>€{Number(item.unit_price).toFixed(2)}</td></tr>
+        )}</tbody>
+      </table></div>
+    </details>}
     <div className="toolbar catalogue-toolbar">
       <nav className="template-actions" aria-label="Catalogue views">
         {(["Products", "MSN", "Malta"] as const).map(next => <button key={next} type="button"

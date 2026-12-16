@@ -39,7 +39,10 @@ export function quantities(item: CheckItem, batches: Batch[]) {
   const own = batches.filter((b) => b.check_item_id === item.id && !b.voided_at);
   const kept = own.filter((b) => b.kind === "kept").reduce((s, b) => s + Number(b.quantity), 0);
   const supplied = own.filter((b) => b.kind === "supplied").reduce((s, b) => s + Number(b.quantity), 0);
-  const needed = item.assessment_state === "not_applicable" || item.kill_line ? 0 : Math.max(0, Number(item.required_packs) - kept);
+  const oxygenAction = item.attributes?.oxygen_pricing_action;
+  const needed = oxygenAction === "new_set" ? 1
+    : oxygenAction === "keep_or_test" || item.assessment_state === "not_applicable" || item.kill_line ? 0
+    : Math.max(0, Number(item.required_packs) - kept);
   return { kept, supplied, needed, outstanding: Math.max(0, needed - supplied), final: kept + supplied };
 }
 export const euros = (amount: number) => new Intl.NumberFormat("en-IE", { style: "currency", currency: "EUR" }).format(amount);

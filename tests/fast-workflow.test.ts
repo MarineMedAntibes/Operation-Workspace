@@ -110,6 +110,18 @@ test("three-slot saves are atomic, preserve correction history and reject stale 
   const empty=await id("select public.workspace_command('create_check',$1::jsonb) as id",[JSON.stringify({vessel_id:vessel,template_id:template,check_date:"2026-11-20",job_type:"Routine Refill"})]);
   await manage("delete_kit_check",empty);
   assert.equal((await db.query("select id from public.kit_checks where id=$1",[empty])).rows.length,0);
+  await db.exec("reset role");
+  const sourceTemplate=await id("insert into public.kit_templates(name,framework,category,version) values('Review B','MSN','CAT B','review') returning id");
+  const targetTemplate=await id("insert into public.kit_templates(name,framework,category,version) values('Review A','MSN','CAT A','review') returning id");
+  const sourceLine=await id("insert into public.template_items(template_id,source_code,description,pack_description,baseline_packs,scaling,unit_price,attributes) values($1,'S','Reviewed description','Box',1,'fixed',4,'{\"item_id\":\"Example (CAT B) [E]\",\"price_quantity_reviewed\":true}') returning id",[sourceTemplate]);
+  const inherited=await id("insert into public.template_items(template_id,source_code,description,pack_description,baseline_packs,scaling,unit_price,attributes) values($1,'D','Draft description','Box',1,'fixed',2,'{\"item_id\":\"Example (CAT A) [E]\"}') returning id",[targetTemplate]);
+  const preserved=await id("insert into public.template_items(template_id,source_code,description,pack_description,baseline_packs,scaling,unit_price,attributes) values($1,'P','Keep my edit','Box',1,'fixed',3,'{\"item_id\":\"Example (CAT A) [E]\",\"price_quantity_reviewed\":true}') returning id",[targetTemplate]);
+  const revision=await id("select edit_revision as id from public.template_items where id=$1",[sourceLine]);
+  await db.exec("set role authenticated");
+  await db.query("select public.share_reviewed_template_item($1::jsonb)",[JSON.stringify({item_id:sourceLine,expected_revision:revision})]);
+  const merged=await db.query("select description, attributes->>'price_quantity_reviewed' as reviewed from public.template_items where id=$1",[inherited]);
+  assert.deepEqual(merged.rows,[{description:"Reviewed description",reviewed:"true"}]);
+  assert.deepEqual((await db.query("select description from public.template_items where id=$1",[preserved])).rows,[{description:"Keep my edit"}]);
   await db.exec("reset role; set role anon");
   assert.equal((await db.query("select name from storage.objects")).rows.length,0);
 

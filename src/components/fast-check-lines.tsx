@@ -9,7 +9,7 @@ import { DraftActions, useDraftHistory } from "./draft-history";
 import { bagColour } from "@/lib/bag-colour";
 import { useBulkLineSelection } from "./bulk-line-selection";
 
-type Props={data:Workspace;check:KitCheck;phase:"arrival"|"supply";busy:boolean;command:(action:Action,payload:Record<string,unknown>)=>Promise<boolean|undefined>;edit:(item:CheckItem)=>void;serverError?:string};
+type Props={data:Workspace;check:KitCheck;phase:"arrival"|"supply";busy:boolean;command:(action:Action,payload:Record<string,unknown>)=>Promise<boolean|undefined>;edit:(item:CheckItem)=>void;openOxygenDetails?:()=>void;serverError?:string};
 type Draft={quantity:string;expiry:string;no_expiry:boolean};
 function Line({data,check,item,phase,busy,command,edit,serverError,onAdvance,onDirtyChange}:Props&{item:CheckItem;onAdvance:()=>void;onDirtyChange:(dirty:boolean)=>void}){
  const batches=activeBatches(data,item,phase), token=batches.map(b=>b.id).sort().join();
@@ -212,6 +212,12 @@ export default function FastCheckLines(props:Props){
    </details>}
   </div>
   {current&&<>
+   {/\boxygen\b/i.test(`${current.location} ${current.description}`)&&props.openOxygenDetails&&
+    <div className="template-actions">
+      {current.attributes?.oxygen_pricing_action==="new_set"&&<span className="badge">New oxygen set selected</span>}
+      {current.attributes?.oxygen_pricing_action==="keep_or_test"&&<span className="badge">Keep existing set or test cylinders</span>}
+      <button type="button" className="secondary" disabled={navigationLocked} onClick={props.openOxygenDetails}>Edit oxygen details and charges</button>
+    </div>}
    <Line key={current.id} {...props} busy={props.busy||bulk.running} item={current} onDirtyChange={setDirty} onAdvance={()=>go(bagOrder[index+1])}/>
    <div className="guided-navigation" aria-label="Item navigation">
     <button className="secondary" disabled={navigationLocked||index<=0} onClick={()=>go(bagOrder[index-1])}>Previous</button>

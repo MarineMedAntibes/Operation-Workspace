@@ -27,6 +27,12 @@ export async function POST(request: Request) {
     const db = await supabase();
     const { data: { user } } = await timed("auth", () => db.auth.getUser());
     if (!user) return NextResponse.json({ error: "Sign in required." }, { status: 401 });
+    if (command.action === "share_reviewed_template_item") {
+      const { error } = await db.rpc("share_reviewed_template_item", { payload: command.payload });
+      if (error?.code === "PGRST202") return NextResponse.json({ error: "Apply the reviewed catalogue migration in Supabase first." }, { status: 503 });
+      if (error) return NextResponse.json({ error: error.message }, { status: 400 });
+      return saved(await loadWorkspace({ db, user }));
+    }
     if (["archive_kit_check", "restore_kit_check", "delete_kit_check"].includes(command.action)) {
       const { error } = await db.rpc("manage_kit_check", command);
       if (error?.code === "PGRST202") return NextResponse.json({ error: "Apply the kit-check lifecycle migration in Supabase first." }, { status: 503 });

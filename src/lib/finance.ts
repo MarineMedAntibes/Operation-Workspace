@@ -1,5 +1,6 @@
 import { crewBand, quantities } from "./rules";
 import type { KitCheck, Workspace } from "./types";
+import { isOxygenSetLine, oxygenCharges } from "./oxygen-pricing";
 
 export type FinanceKind = "goods" | "service" | "shipping";
 export type FinanceLine = {
@@ -83,10 +84,18 @@ export function calculateFinance(data: Workspace, check: KitCheck, mode: "quote"
   assessmentFee = money(assessmentFee);
 
   const items = data.check_items.filter((item) => item.check_id === check.id);
+  const oxygen = record(workflow.oxygen_pricing);
+  const oxygenItem = items.find(item => item.id === oxygen.item_id);
+  const oxygenSelected = !!oxygenItem && ["new_set","keep_or_test"].includes(String(oxygen.action));
   let itemSum = 0;
   for (const item of items) {
     if (newBuild) continue;
     const q = quantities(item, data.batches);
+    if (item.id === oxygenItem?.id && oxygenSelected) continue;
+    if (mode === "quote" && proceeded && q.needed > 0 && isOxygenSetLine(item)) {
+      missing("Choose the oxygen action in Setup before quoting.");
+      continue;
+    }
     if (mode === "invoice" && (item.assessment_state === "unreviewed" || q.outstanding > 0)) continue;
     if (q.needed <= 0) continue;
     if (item.attributes?.price_missing === true || item.attributes?.requirement_unknown === true) missing(`Review quantity/price for ${item.source_code}.`);
@@ -119,6 +128,12 @@ export function calculateFinance(data: Workspace, check: KitCheck, mode: "quote"
   line("assessment", "1. Medical Stores Compliance Assessment", "service", assessmentFee);
   line("supply", "2A. Medical Stores Sourcing & Supply", "goods", goodsNet);
   line("compliance", "2B. Medical Stores Compliance Servicing", "service", serviceNet);
+  if (proceeded && oxygenSelected && (!newBuild || oxygen.action !== "new_set") &&
+    (mode === "quote" || oxygen.action !== "new_set" || quantities(oxygenItem, data.batches).supplied > 0)) {
+    for (const charge of oxygenCharges(String(oxygen.action), [String(oxygen.cylinder_1),String(oxygen.cylinder_2)])) {
+      line(charge.key,charge.description,charge.kind,charge.price);
+    }
+  }
   let extrasNet = 0;
   const extras = Array.isArray(settings.extras) ? settings.extras : [];
   for (const [index, input] of extras.entries()) {
